@@ -15,6 +15,12 @@ rooms from each other, and from the machine that talks to them.**
 [![SQLite](https://img.shields.io/badge/SQLite-Prisma-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://www.prisma.io)
 [![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial-555555?style=flat-square)](#printing)
 
+<br>
+
+[![FenPOS in 21 seconds: agents dialling out, and markup compiled to paper](assets/brag.jpg)](assets/brag.mp4)
+
+<sub>Click to play the video.</sub>
+
 </div>
 
 ---
