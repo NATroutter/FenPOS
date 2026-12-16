@@ -1,6 +1,6 @@
 <div align="center">
 
-# FenPOS
+<img src=".github/assets/fenpos-lockup.png" alt="FenPOS" width="360">
 
 **Thermal receipt printing for shops and restaurants, where the printers are in different
 rooms from each other, and from the machine that talks to them.**
