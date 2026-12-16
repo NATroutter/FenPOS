@@ -17,9 +17,7 @@ rooms from each other, and from the machine that talks to them.**
 
 <br>
 
-[![FenPOS in 21 seconds: agents dialling out, and markup compiled to paper](assets/brag.jpg)](assets/brag.mp4)
-
-<sub>Click to play the video.</sub>
+https://github.com/user-attachments/assets/71ad2021-c401-4d45-975b-5865205a1adf
 
 </div>
 
