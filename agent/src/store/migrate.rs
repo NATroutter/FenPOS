@@ -1,5 +1,8 @@
 use super::identity::AgentIdentity;
-use super::{IDENTITY_FILE, LEGACY_DB, MIGRATED_DB, write_identity_file};
+use super::{
+    IDENTITY_FILE, LEGACY_DB, MIGRATED_DB, restrict_to_owner, scrub_database, scrub_identity_file,
+    write_identity_file,
+};
 use crate::logging;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::types::ValueRef;
@@ -19,14 +22,17 @@ pub enum MigrationOutcome {
 /// ambiguous.
 const MILLIS_THRESHOLD: i64 = 100_000_000_000;
 
-/// Moves a legacy `agent.db` identity into `identity.json`, once.
+/// Moves a legacy `agent.db` identity into `identity.json`, and the database aside as
+/// `agent.db.migrated`.
 ///
-/// Any failure leaves `agent.db` where it was and leaves no `identity.json`, so the next start
-/// tries again and the old database stays usable.
+/// This agent never writes `agent.db`, so one that holds an identity was written after any
+/// `identity.json` here, by an older agent run again after a rollback. Its identity is the
+/// current one and replaces the file. The replaced file and any earlier migrated copy are
+/// scrubbed first, so their tokens do not linger on disk.
+///
+/// Any failure leaves `agent.db` where it was and leaves no `identity.json` it wrote, so the next
+/// start tries again and the old database stays usable.
 pub fn migrate(data_dir: &Path) -> MigrationOutcome {
-    if data_dir.join(IDENTITY_FILE).exists() {
-        return MigrationOutcome::NothingToDo;
-    }
     let legacy = data_dir.join(LEGACY_DB);
     if !legacy.exists() {
         return MigrationOutcome::NothingToDo;
@@ -38,18 +44,38 @@ pub fn migrate(data_dir: &Path) -> MigrationOutcome {
         Err(reason) => return MigrationOutcome::Failed(reason),
     };
 
+    let identity_file = data_dir.join(IDENTITY_FILE);
+    if let Err(e) = scrub_identity_file(&identity_file) {
+        return MigrationOutcome::Failed(format!("could not remove the old {IDENTITY_FILE}: {e}"));
+    }
     if let Err(e) = write_identity_file(data_dir, &identity) {
         return MigrationOutcome::Failed(format!("could not write {IDENTITY_FILE}: {e}"));
     }
-    if let Err(e) = std::fs::rename(&legacy, data_dir.join(MIGRATED_DB)) {
-        let _ = std::fs::remove_file(data_dir.join(IDENTITY_FILE));
-        return MigrationOutcome::Failed(format!("could not rename {LEGACY_DB}: {e}"));
+    let migrated = data_dir.join(MIGRATED_DB);
+    let moved = scrub_database(&migrated, MIGRATED_DB)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            std::fs::rename(&legacy, &migrated)
+                .map_err(|e| format!("could not rename {LEGACY_DB}: {e}"))
+        });
+    if let Err(reason) = moved {
+        let _ = std::fs::remove_file(&identity_file);
+        return MigrationOutcome::Failed(reason);
+    }
+    // The copy keeps the token until an unpair scrubs it, so nobody else may read it meanwhile.
+    if let Err(e) = restrict_to_owner(&migrated) {
+        logging::warn(&format!(
+            "Could not make {MIGRATED_DB} readable by this user only: {e}"
+        ));
     }
     MigrationOutcome::Migrated
 }
 
 fn read_legacy(path: &Path) -> Result<Option<AgentIdentity>, String> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    // Read-write, so a hot journal left by an agent that stopped mid-write can be rolled back,
+    // which a read-only connection refuses to do. Never created: a missing file is not a
+    // database to migrate.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| format!("could not open {LEGACY_DB}: {e}"))?;
     let mut statement = conn
         .prepare(
@@ -97,7 +123,7 @@ fn paired_at_from(value: ValueRef<'_>) -> DateTime<Utc> {
 }
 
 fn from_epoch(n: i64) -> Option<DateTime<Utc>> {
-    if n.abs() >= MILLIS_THRESHOLD {
+    if n.unsigned_abs() >= MILLIS_THRESHOLD.unsigned_abs() {
         DateTime::from_timestamp_millis(n)
     } else {
         DateTime::from_timestamp(n, 0)

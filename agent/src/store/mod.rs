@@ -45,15 +45,15 @@ pub struct IdentityStore {
 }
 
 impl IdentityStore {
-    /// Creates the data directory (mode 0700 on POSIX), migrates a legacy `agent.db` once and
-    /// loads the identity. A migration failure or an unreadable identity file is logged and the
-    /// agent starts unpaired.
+    /// Creates the data directory (mode 0700 on POSIX), migrates a legacy `agent.db` and loads
+    /// the identity. A migration failure is logged and whatever identity file is present is
+    /// used. An unreadable identity file is logged and the agent starts unpaired.
     pub fn open(data_dir: &Path) -> Result<IdentityStore, StoreError> {
         create_dir(data_dir).map_err(io_error("could not create the data directory"))?;
 
         if let MigrationOutcome::Failed(reason) = migrate::migrate(data_dir) {
             logging::warn(&format!(
-                "Could not migrate the legacy agent database, starting unpaired: {reason}"
+                "Could not migrate the legacy agent database: {reason}"
             ));
         }
 
@@ -87,8 +87,12 @@ impl IdentityStore {
         Ok(())
     }
 
-    /// Removes the identity and any migrated legacy database, overwriting the token first.
-    /// Returns whether an identity was present.
+    /// Removes the identity and any legacy database, migrated or not, overwriting the token
+    /// first. Returns whether an identity was present.
+    ///
+    /// A legacy database that was never migrated is there because its migration failed. It holds
+    /// a token as much as a migrated copy does, and left alone it would be migrated on the next
+    /// start, pairing the agent again after an operator unpaired it.
     pub fn clear(&self) -> Result<bool, StoreError> {
         let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
         let was_paired = current.is_some();
@@ -98,7 +102,8 @@ impl IdentityStore {
         *current = None;
         remove_if_present(&self.dir.join(IDENTITY_TEMP))
             .map_err(io_error("could not remove the identity temp file"))?;
-        scrub_migrated_db(&self.dir.join(MIGRATED_DB))?;
+        scrub_database(&self.dir.join(MIGRATED_DB), MIGRATED_DB)?;
+        scrub_database(&self.dir.join(LEGACY_DB), LEGACY_DB)?;
         Ok(was_paired)
     }
 }
@@ -194,7 +199,7 @@ fn noise(len: usize) -> String {
 
 /// Overwrites the file in place before deleting it. A file that does not parse is overwritten
 /// whole, since it may still hold the token.
-fn scrub_identity_file(path: &Path) -> io::Result<()> {
+pub(crate) fn scrub_identity_file(path: &Path) -> io::Result<()> {
     let original = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -225,28 +230,47 @@ fn overwrite(path: &Path, bytes: &[u8], original_len: usize) -> io::Result<()> {
     file.sync_all()
 }
 
-fn scrub_migrated_db(path: &Path) -> Result<(), StoreError> {
+/// Limits a file to its owner, on systems with POSIX permissions.
+#[cfg(unix)]
+pub(crate) fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn restrict_to_owner(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Overwrites the token in a legacy database `name` at `path` and deletes the file. Does nothing
+/// when there is no such file.
+pub(crate) fn scrub_database(path: &Path, name: &str) -> Result<(), StoreError> {
     if !path.exists() {
         return Ok(());
     }
     if let Err(reason) = scrub_with_sqlite(path) {
         logging::warn(&format!(
-            "Could not scrub {MIGRATED_DB} through SQLite, overwriting the file instead: {reason}"
+            "Could not scrub {name} through SQLite, overwriting the file instead: {reason}"
         ));
         let len = fs::metadata(path)
-            .map_err(io_error("could not inspect the migrated database"))?
+            .map_err(io_error("could not inspect the legacy database"))?
             .len() as usize;
         overwrite(path, noise(len).as_bytes(), len)
-            .map_err(io_error("could not overwrite the migrated database"))?;
+            .map_err(io_error("could not overwrite the legacy database"))?;
     }
-    fs::remove_file(path).map_err(io_error("could not remove the migrated database"))
+    fs::remove_file(path).map_err(io_error("could not remove the legacy database"))
 }
 
 fn scrub_with_sqlite(path: &Path) -> Result<(), String> {
-    let conn = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
-    // A rollback journal and secure delete keep the overwrite in the main file with no copy
-    // left in a write-ahead log or a freed page.
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| e.to_string())?;
+    // Leaving write-ahead logging first folds any log back into the main file. The journal then
+    // lives in memory, so the page as it was before the overwrite, token and all, is never
+    // copied into a journal file on disk. Secure delete zeroes the freed row as well.
     conn.pragma_update(None, "journal_mode", "delete")
+        .map_err(|e| e.to_string())?;
+    conn.pragma_update(None, "journal_mode", "memory")
         .map_err(|e| e.to_string())?;
     conn.pragma_update(None, "secure_delete", "ON")
         .map_err(|e| e.to_string())?;
