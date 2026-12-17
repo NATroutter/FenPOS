@@ -190,7 +190,8 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Resu
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).await?;
     // A client that stops reading part way through a large body is the point of some tests, so a
-    // failed write here is expected and ignored.
+    // failed write here is expected. It ends this connection with an error, which the task that
+    // spawned `serve` discards.
     stream.write_all(&reply.body).await?;
     stream.shutdown().await
 }

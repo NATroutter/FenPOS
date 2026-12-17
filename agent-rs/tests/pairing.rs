@@ -140,11 +140,36 @@ async fn refuses_plain_http_to_a_name_that_merely_begins_like_a_loopback_address
 }
 
 #[tokio::test]
+async fn refuses_plain_http_to_loopback_spelled_in_a_form_only_a_parser_normalises() {
+    let f = Fixture::new().await;
+    // Each of these reaches 127.0.0.1 or localhost once a URL parser has normalised it, but none
+    // is a literal loopback address as typed, and the stored address is the typed one.
+    for host in [
+        "0x7f.0.0.1",
+        "0177.0.0.1",
+        "0x7f000001",
+        "%6Cocalhost",
+        "ｌｏｃａｌｈｏｓｔ",
+    ] {
+        let message = f.pair_error(&format!("http://{host}:1"), CODE).await;
+        assert!(message.contains("requires https"), "{host}: {message}");
+    }
+}
+
+#[tokio::test]
 async fn still_allows_plain_http_to_the_addresses_that_are_actually_loopback() {
     let f = Fixture::new().await;
     // Port 1 has no listener, so the failure is a refused connection rather than a scheme
     // refusal, which is what proves the scheme check passed.
-    for host in ["127.0.0.1", "127.0.0.2", "[::1]", "localhost", "LOCALHOST"] {
+    for host in [
+        "127.0.0.1",
+        "127.0.0.2",
+        "127.1",
+        "[::1]",
+        "localhost",
+        "LOCALHOST",
+        "user@127.0.0.1",
+    ] {
         let message = f.pair_error(&format!("http://{host}:1"), CODE).await;
         assert!(
             !message.contains("requires https"),

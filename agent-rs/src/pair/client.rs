@@ -4,16 +4,18 @@
 //! that authorises every future connection, so in cleartext it is readable by anyone on the path.
 //! Two rules follow, and neither has an override:
 //!
-//! - Plain `http` is refused before a socket is opened, unless the host is a literal loopback
-//!   address that cannot leave the machine.
-//! - Certificates are validated against the operating system's trust store, and there is no flag,
-//!   setting or environment variable that turns validation off. An operator with a private CA
-//!   installs it on the host, which is a deliberate act with a record of itself.
+//! - Plain `http` is refused before a socket is opened, unless the host as typed is a literal
+//!   loopback address that cannot leave the machine.
+//! - Certificates are validated against the operating system's trust store, or against the file
+//!   or directory named by `SSL_CERT_FILE` or `SSL_CERT_DIR` when either is set, which replaces
+//!   the system store rather than adding to it. There is no flag, setting or environment variable
+//!   that turns validation off. An operator with a private CA installs it on the host, which is a
+//!   deliberate act with a record of itself.
 
 use crate::link::agent_info::AgentInfo;
 use crate::link::frames::PROTOCOL_VERSION;
 use crate::pair::PairingError;
-use crate::util::addresses::is_loopback;
+use crate::util::server_url::is_loopback_url;
 use crate::util::text::{is_blank, safe, strip, trim_controls};
 use crate::util::utf16;
 use serde_json::{Map, Value, json};
@@ -201,10 +203,12 @@ fn endpoint_for(server_url: &str) -> Result<Url, PairingError> {
         Err(_) => return Err(invalid()),
     };
     let scheme = base.scheme().to_ascii_lowercase();
-    let Some(host) = base.host_str().filter(|host| !host.is_empty()) else {
+    if base.host_str().is_none_or(str::is_empty) {
         return Err(incomplete());
-    };
-    if scheme != "https" && !is_loopback(host) {
+    }
+    // Judged on the host as typed, which is what gets stored, rather than on the parser's
+    // normalised host, which would turn hex, octal and encoded spellings into 127.0.0.1.
+    if scheme != "https" && !is_loopback_url(trimmed) {
         return Err(PairingError::new(format!(
             "Pairing requires https. The reply to this request carries this agent's credential, and over {scheme} anyone on the network path could read it."
         )));
