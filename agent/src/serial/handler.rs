@@ -230,8 +230,23 @@ impl SerialHandler {
         let Some(listed) = listed else {
             return self.fail_missing(state);
         };
+        // A replug cannot change what kind of port a name is, so a mismatch is a configuration
+        // error. It is refused before any open and never retried.
+        if listed.connection != self.settings.connection {
+            let reason = format!(
+                "{} is a {} port, but this device uses a {} connection. Change its connection type in the panel.",
+                listed.name,
+                listed.connection.label(),
+                self.settings.connection.label()
+            );
+            (self.reporter)(LogLevel::Warn, Some(&self.device), &reason);
+            state.last_failure = Some(reason);
+            state.settings_unsupported = true;
+            self.set_status(ConnectionStatus::FailedToConnect);
+            return ConnectionStatus::FailedToConnect;
+        }
 
-        match self.provider.open(&listed.name, &self.settings) {
+        match self.provider.open(&listed, &self.settings) {
             Ok(mut port) => {
                 if let Some(warning) = port.take_warning() {
                     (self.reporter)(LogLevel::Warn, Some(&self.device), &warning);

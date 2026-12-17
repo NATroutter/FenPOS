@@ -26,18 +26,25 @@ pub struct UsbIdentity {
 const MAX_LEVELS: usize = 6;
 
 /// Reads the identity of the tty `short_name` (`ttyUSB0`) under the sysfs mount `sys_root`.
+pub fn usb_identity(sys_root: &Path, short_name: &str) -> Option<UsbIdentity> {
+    usb_identity_in(sys_root, "tty", short_name)
+}
+
+/// Reads the identity of the device `short_name` in the sysfs class `class` (`tty` for a serial
+/// port, `usbmisc` for a USB printer) under the mount `sys_root`.
 ///
-/// Walks up from `class/tty/<name>/device` to the first ancestor that carries `idVendor` and
-/// `idProduct`, which is the USB device itself. Returns `None` for a port with no USB parent, a
+/// Walks up from `class/<class>/<name>/device` to the first ancestor that carries `idVendor` and
+/// `idProduct`, which is the USB device itself. Returns `None` for a device with no USB parent, a
 /// name that is not a single plain path component, or anything unreadable. The walk never leaves
 /// `sys_root`.
-pub fn usb_identity(sys_root: &Path, short_name: &str) -> Option<UsbIdentity> {
-    if !is_plain_name(short_name) {
+pub fn usb_identity_in(sys_root: &Path, class: &str, short_name: &str) -> Option<UsbIdentity> {
+    if !is_plain_name(short_name) || !is_plain_name(class) {
         return None;
     }
     let root = sys_root.canonicalize().ok()?;
     let device = root
-        .join("class/tty")
+        .join("class")
+        .join(class)
         .join(short_name)
         .join("device")
         .canonicalize()
@@ -76,6 +83,31 @@ pub fn bound_ttys(sys_root: &Path, dev_root: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Every USB printer-class device under `sys_root/class/usbmisc` that has a node under
+/// `dev_root/usb`, as `usb/lp0`, sorted.
+///
+/// The usbmisc class also holds other USB devices such as `hiddev0`, so only the `lp` names the
+/// printer driver creates are taken. A node is required because only what has one can be opened,
+/// and a container sees only the nodes mapped into it.
+pub fn usb_printers(sys_root: &Path, dev_root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(sys_root.join("class/usbmisc")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| is_printer_name(name) && dev_root.join("usb").join(name).exists())
+        .map(|name| format!("usb/{name}"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// `lp` followed by one or more digits.
+fn is_printer_name(name: &str) -> bool {
+    name.strip_prefix("lp")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_plain_name(name: &str) -> bool {

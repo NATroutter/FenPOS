@@ -7,13 +7,14 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fenpos_agent::enums::{ConnectionStatus, LogLevel};
+use fenpos_agent::enums::{Connection, ConnectionStatus, LogLevel};
 use fenpos_agent::serial::handler::SerialHandler;
 use fenpos_agent::serial::port::PrinterPort;
 use fenpos_agent::serial::system::{OpenError, PortProvider, port_matches};
 
 use support::fake_ports::{
     FakePorts, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
+    usb_printer_port,
 };
 
 const MARK_UNSUPPORTED: &str = "MARK parity is not supported by this port's driver";
@@ -258,6 +259,99 @@ fn without_a_serial_number_the_vendor_and_product_must_match() {
 
     assert_eq!(ports.open_count(), 1);
     handler.shutdown();
+}
+
+fn usb_printer_settings(port: &str) -> fenpos_agent::device::settings::SerialSettings {
+    let mut settings = serial_settings(port);
+    settings.connection = Connection::UsbPrinter;
+    settings
+}
+
+/// Connects a handler whose configured kind and listed kind disagree, and checks that it is
+/// refused before any open, tells the operator once, and never starts a reconnect loop.
+fn assert_kind_mismatch_is_refused(
+    listed: fenpos_agent::serial::system::PortInfo,
+    mut settings: fenpos_agent::device::settings::SerialSettings,
+    message: &str,
+) {
+    settings.auto_reconnect = true;
+    let ports = FakePorts::new(vec![listed]);
+    let (reporter, reported) = recording_reporter();
+    let provider: Arc<dyn PortProvider> = ports.clone();
+    let handler = SerialHandler::new("kitchen".to_string(), settings, provider, reporter);
+
+    assert_eq!(handler.connect(), ConnectionStatus::FailedToConnect);
+    handler.start_reconnect_loop();
+
+    assert_eq!(ports.open_count(), 0);
+    assert_eq!(handler.last_failure().as_deref(), Some(message));
+    assert!(!handler.is_reconnecting());
+    let reported = reported.lock().unwrap().clone();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].level, LogLevel::Warn);
+    assert_eq!(reported[0].device.as_deref(), Some("kitchen"));
+    assert_eq!(reported[0].message, message);
+}
+
+#[test]
+fn a_usb_printer_device_refuses_a_serial_port() {
+    assert_kind_mismatch_is_refused(
+        usb_port("ttyUSB0", Some("A1")),
+        usb_printer_settings("ttyUSB0"),
+        "ttyUSB0 is a serial port, but this device uses a USB printer connection. Change its connection type in the panel.",
+    );
+}
+
+#[test]
+fn a_serial_device_refuses_a_usb_printer_port() {
+    assert_kind_mismatch_is_refused(
+        usb_printer_port("usb/lp0", Some("A1")),
+        serial_settings("usb/lp0"),
+        "usb/lp0 is a USB printer port, but this device uses a serial connection. Change its connection type in the panel.",
+    );
+}
+
+#[test]
+fn a_usb_printer_device_opens_a_usb_printer_port() {
+    let ports = FakePorts::new(vec![usb_printer_port("usb/lp0", Some("A1"))]);
+    let handler = handler(&ports, usb_printer_settings("usb/lp0"));
+
+    assert_eq!(handler.connect(), ConnectionStatus::Connected);
+
+    assert_eq!(ports.opened(), vec!["usb/lp0".to_string()]);
+}
+
+#[test]
+fn the_full_dev_path_of_a_usb_printer_matches() {
+    let ports = FakePorts::new(vec![usb_printer_port("usb/lp0", Some("A1"))]);
+    let handler = handler(&ports, usb_printer_settings("/dev/usb/lp0"));
+
+    assert_eq!(handler.connect(), ConnectionStatus::Connected);
+
+    assert_eq!(ports.opened(), vec!["usb/lp0".to_string()]);
+}
+
+#[test]
+fn a_usb_printer_reconnects_only_to_the_same_printer() {
+    let ports = FakePorts::new(vec![usb_printer_port("usb/lp0", Some("A1"))]);
+    let mut settings = usb_printer_settings("usb/lp0");
+    settings.auto_reconnect = true;
+    let handler = handler(&ports, settings);
+    handler.connect();
+    ports.set_write_mode(WriteMode::Fail(io::ErrorKind::Other));
+    handler.write(b"x").unwrap_err();
+
+    ports.set_ports(vec![usb_printer_port("usb/lp0", Some("B2"))]);
+    let listed = ports.list_calls();
+    assert!(ports.await_list_calls(listed + 2, Duration::from_secs(5)));
+    assert_eq!(handler.status(), ConnectionStatus::NoDevice);
+    assert_eq!(ports.open_count(), 1);
+
+    ports.set_ports(vec![usb_printer_port("usb/lp0", Some("A1"))]);
+    ports.set_write_mode(WriteMode::Accept);
+    assert!(eventually(Duration::from_secs(10), || handler.status()
+        == ConnectionStatus::Connected));
+    assert_eq!(ports.open_count(), 2);
 }
 
 #[test]

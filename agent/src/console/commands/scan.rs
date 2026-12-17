@@ -14,6 +14,10 @@ pub(crate) struct Scan;
 /// Width of the description column.
 const DESCRIPTION_WIDTH: usize = 28;
 
+/// Width of the serial number column. A longer serial pushes the kind to the right instead of
+/// being cut, because it is worth reading whole.
+const SERIAL_WIDTH: usize = 16;
+
 /// `value` cut to `width` UTF-16 code units, the last of them an ellipsis when anything was cut.
 /// An empty value shows as a dash.
 fn truncate(value: &str, width: usize) -> String {
@@ -53,10 +57,11 @@ impl Command for Scan {
         }
 
         out.println(&format!(
-            "{} {} {} SERIAL",
+            "{} {} {} {} KIND",
             pad_right("PORT", 12),
             pad_right("DESCRIPTION", DESCRIPTION_WIDTH),
-            pad_right("VID:PID", 10)
+            pad_right("VID:PID", 10),
+            pad_right("SERIAL", SERIAL_WIDTH)
         ));
         for port in ports {
             let serial = port
@@ -66,14 +71,16 @@ impl Command for Scan {
                 .filter(|serial| !is_blank(serial))
                 .unwrap_or_else(|| "-".to_string());
             out.println(&format!(
-                "{} {} {:04X}:{:04X} {serial}",
+                "{} {} {:04X}:{:04X} {} {}",
                 pad_right(&safe(&port.name), 12),
                 pad_right(
                     &truncate(&safe(&port.description), DESCRIPTION_WIDTH),
                     DESCRIPTION_WIDTH
                 ),
                 port.vendor_id,
-                port.product_id
+                port.product_id,
+                pad_right(&serial, SERIAL_WIDTH),
+                port.connection.label()
             ));
         }
         Ok(())

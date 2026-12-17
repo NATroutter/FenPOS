@@ -37,7 +37,8 @@ impl std::error::Error for InvalidSettings {}
 pub struct SerialSettings {
     /// OS port name, such as `COM3` or `/dev/ttyUSB0`.
     pub port: String,
-    /// How the port is attached, which decides how it is opened.
+    /// How the port is attached, which decides how it is opened. It must match the kind of the
+    /// listed port, or the device is refused.
     pub connection: Connection,
     pub baud_rate: u32,
     pub data_bits: u8,

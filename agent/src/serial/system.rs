@@ -62,6 +62,10 @@ impl From<ApplyError> for OpenError {
 /// What the operator should know about running `settings` on this platform, said once each time
 /// a device's port is set up. `None` when there is nothing to say.
 pub fn notice(settings: &SerialSettings) -> Option<&'static str> {
+    // A USB printer has no serial settings for a platform to run differently.
+    if settings.connection == Connection::UsbPrinter {
+        return None;
+    }
     platform::notice(settings)
 }
 
@@ -94,13 +98,14 @@ pub trait PortProvider: Send + Sync {
     /// Every serial port the system reports right now.
     fn list(&self) -> Vec<PortInfo>;
 
-    /// Opens the listed port `name` with every setting in `settings` applied.
+    /// Opens the listed `port` with every setting in `settings` applied.
     ///
-    /// `name` is always a [`PortInfo::name`] from [`PortProvider::list`], never a configured
-    /// string, so a config cannot steer the open at an arbitrary path.
+    /// `port` is always an entry from [`PortProvider::list`], never built from a configured
+    /// string, so a config cannot steer the open at an arbitrary path. Its
+    /// [`connection`](PortInfo::connection) decides how it is opened.
     fn open(
         &self,
-        name: &str,
+        port: &PortInfo,
         settings: &SerialSettings,
     ) -> Result<Box<dyn RawPort + Send>, OpenError>;
 }
@@ -135,9 +140,13 @@ impl PortProvider for SystemPorts {
 
     fn open(
         &self,
-        name: &str,
+        info: &PortInfo,
         settings: &SerialSettings,
     ) -> Result<Box<dyn RawPort + Send>, OpenError> {
+        if info.connection == Connection::UsbPrinter {
+            return open_usb_printer(info, settings);
+        }
+        let name = info.name.as_str();
         let data_bits = match settings.data_bits {
             5 => serialport::DataBits::Five,
             6 => serialport::DataBits::Six,
@@ -185,6 +194,28 @@ impl PortProvider for SystemPorts {
         let warning = platform::apply(&port, settings).map_err(OpenError::from)?;
         native_port(port, settings, warning)
     }
+}
+
+/// A USB printer ignores every serial setting except the write timeout.
+#[cfg(target_os = "linux")]
+fn open_usb_printer(
+    info: &PortInfo,
+    settings: &SerialSettings,
+) -> Result<Box<dyn RawPort + Send>, OpenError> {
+    super::usb_linux::open_lp(
+        std::path::Path::new(&os_path(&info.name)),
+        settings.write_timeout(),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_usb_printer(
+    _info: &PortInfo,
+    _settings: &SerialSettings,
+) -> Result<Box<dyn RawPort + Send>, OpenError> {
+    Err(OpenError::Unsupported(
+        "USB printers are not supported on this platform".to_string(),
+    ))
 }
 
 /// On Linux every chunk is written through a nonblocking descriptor and drained out of the
@@ -310,10 +341,42 @@ fn list_system_ports() -> Vec<PortInfo> {
     use std::path::Path;
 
     // Without udev the crate scans /sys/class/tty and panics when that directory is missing, as
-    // it is in some sandboxes. A missing directory means there are no ports to report.
-    if !Path::new("/sys/class/tty").is_dir() {
-        return Vec::new();
+    // it is in some sandboxes. A missing directory means there are no serial ports to report,
+    // though USB printers are found by a different route and are still listed.
+    let mut listed = if Path::new("/sys/class/tty").is_dir() {
+        list_serial_ports()
+    } else {
+        Vec::new()
+    };
+    for name in super::sysfs::usb_printers(Path::new("/sys"), Path::new("/dev")) {
+        let short = name.strip_prefix("usb/").unwrap_or(&name);
+        let identity = super::sysfs::usb_identity_in(Path::new("/sys"), "usbmisc", short);
+        listed.push(match identity {
+            Some(usb) => PortInfo {
+                name,
+                description: usb.description,
+                vendor_id: clamp_id(usb.vendor_id),
+                product_id: clamp_id(usb.product_id),
+                serial_number: usb.serial,
+                connection: Connection::UsbPrinter,
+            },
+            None => PortInfo {
+                name,
+                description: String::new(),
+                vendor_id: 0,
+                product_id: 0,
+                serial_number: None,
+                connection: Connection::UsbPrinter,
+            },
+        });
     }
+    listed
+}
+
+#[cfg(target_os = "linux")]
+fn list_serial_ports() -> Vec<PortInfo> {
+    use std::path::Path;
+
     let ports = serialport::available_ports().unwrap_or_default();
     let mut listed: Vec<PortInfo> = ports
         .iter()

@@ -11,3 +11,5 @@ pub mod platform_windows;
 pub mod port;
 pub mod sysfs;
 pub mod system;
+#[cfg(target_os = "linux")]
+pub mod usb_linux;

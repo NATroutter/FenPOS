@@ -119,7 +119,7 @@ pub struct SerialPort {
     pub product_id: i32,
     /// USB serial number, or empty when the adapter reports none.
     pub serial_number: String,
-    /// How the port is attached, which decides how it is opened.
+    /// How the port is attached.
     pub connection: Connection,
 }
 

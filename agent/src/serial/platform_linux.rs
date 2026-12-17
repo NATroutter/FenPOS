@@ -146,13 +146,28 @@ pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
 /// A nonblocking tty descriptor as an [`OutputQueue`].
 pub struct FdQueue<'fd> {
     fd: BorrowedFd<'fd>,
+    /// Whether the descriptor has a kernel output queue to ask about and flush. A tty does, a
+    /// printer-class device node does not.
+    has_queue: bool,
 }
 
 impl<'fd> FdQueue<'fd> {
     /// `fd` must be nonblocking (see [`set_nonblocking`]), or a write can block past the write
     /// timeout.
     pub fn new(fd: BorrowedFd<'fd>) -> FdQueue<'fd> {
-        FdQueue { fd }
+        FdQueue {
+            fd,
+            has_queue: true,
+        }
+    }
+
+    /// For a descriptor that is not a tty, such as a `/dev/usb/lp*` node. Its writes are handed to
+    /// the device directly, so nothing is ever left queued and there is nothing to flush.
+    pub fn without_queue(fd: BorrowedFd<'fd>) -> FdQueue<'fd> {
+        FdQueue {
+            fd,
+            has_queue: false,
+        }
     }
 }
 
@@ -184,6 +199,9 @@ impl OutputQueue for FdQueue<'_> {
     }
 
     fn queued(&mut self) -> io::Result<usize> {
+        if !self.has_queue {
+            return Ok(0);
+        }
         let mut queued: nix::libc::c_int = 0;
         // SAFETY: TIOCOUTQ writes one int through the pointer, which points at a live local.
         let result =
@@ -195,6 +213,9 @@ impl OutputQueue for FdQueue<'_> {
     }
 
     fn discard_queued(&mut self) -> io::Result<()> {
+        if !self.has_queue {
+            return Ok(());
+        }
         tcflush(self.fd, FlushArg::TCOFLUSH).map_err(io::Error::from)
     }
 }

@@ -157,11 +157,11 @@ impl PortProvider for FakePorts {
 
     fn open(
         &self,
-        name: &str,
+        port: &PortInfo,
         _settings: &SerialSettings,
     ) -> Result<Box<dyn RawPort + Send>, OpenError> {
         let mut state = self.lock();
-        state.opened.push(name.to_string());
+        state.opened.push(port.name.clone());
         if let Some(failure) = state.open_failure.clone() {
             return Err(failure);
         }
@@ -221,6 +221,18 @@ pub fn usb_port(name: &str, serial: Option<&str>) -> PortInfo {
         product_id: 0x6001,
         serial_number: serial.map(str::to_string),
         connection: Connection::Serial,
+    }
+}
+
+/// A USB printer-class device as the system lists it.
+pub fn usb_printer_port(name: &str, serial: Option<&str>) -> PortInfo {
+    PortInfo {
+        name: name.to_string(),
+        description: "POS58 Printer".to_string(),
+        vendor_id: 0x0416,
+        product_id: 0x5011,
+        serial_number: serial.map(str::to_string),
+        connection: Connection::UsbPrinter,
     }
 }
 

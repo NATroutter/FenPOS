@@ -9,7 +9,7 @@ use fenpos_agent::link::client::LinkState;
 use fenpos_agent::serial::system::PortInfo;
 use support::console_harness::{ConsoleHarness, device, logged, queued_id};
 use support::fake_pair_server::FakePairServer;
-use support::fake_ports::{WriteMode, eventually, usb_port};
+use support::fake_ports::{WriteMode, eventually, usb_port, usb_printer_port};
 
 const CODE: &str = "AG7K-2M9P-X4TR";
 const TOKEN: &str = "tok-console-0123456789-secret";
@@ -302,21 +302,36 @@ fn scan_prints_the_port_table() {
     };
     let harness = ConsoleHarness::start_with(
         "scan",
-        vec![usb_port("ttyUSB0", Some("A1")), long, bare],
+        vec![
+            usb_port("ttyUSB0", Some("A1")),
+            long,
+            bare,
+            usb_printer_port("usb/lp0", Some("P7")),
+        ],
         &[],
     );
 
-    // Columns of 12 and 28 characters, the description cut to 27 plus an ellipsis.
+    // Columns of 12, 28 and 16 characters, the description cut to 27 plus an ellipsis.
     assert_eq!(
         harness.run("scan"),
         [
             format!(
-                "{:<12} {:<28} {:<10} {}",
-                "PORT", "DESCRIPTION", "VID:PID", "SERIAL"
+                "{:<12} {:<28} {:<10} {:<16} {}",
+                "PORT", "DESCRIPTION", "VID:PID", "SERIAL", "KIND"
             ),
-            format!("{:<12} {:<28} 0403:6001 A1", "ttyUSB0", "FT232R USB UART"),
-            "ttyUSB1      A very long adapter descrip… 0403:6001 -".to_string(),
-            format!("{:<12} {:<28} 0000:0000 -", "ttyS0", "-"),
+            format!(
+                "{:<12} {:<28} 0403:6001 {:<16} serial",
+                "ttyUSB0", "FT232R USB UART", "A1"
+            ),
+            format!(
+                "ttyUSB1      A very long adapter descrip… 0403:6001 {:<16} serial",
+                "-"
+            ),
+            format!("{:<12} {:<28} 0000:0000 {:<16} serial", "ttyS0", "-", "-"),
+            format!(
+                "{:<12} {:<28} 0416:5011 {:<16} USB printer",
+                "usb/lp0", "POS58 Printer", "P7"
+            ),
         ]
     );
 }
