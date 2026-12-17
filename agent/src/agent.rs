@@ -465,6 +465,14 @@ impl Agent {
         let connections = self.connections.clone();
         blocking("Closing the serial ports", move || connections.shutdown()).await;
 
+        // A prompt may still be waiting with the terminal in raw mode, and it never returns now,
+        // so the terminal is handed back as the console found it. Log lines then go straight to
+        // the terminal, since nothing redraws the prompt around them any more.
+        if let Some(console) = lock(&self.console).take() {
+            logging::clear_console_sink();
+            console.restore_terminal();
+        }
+
         logging::info("Goodbye");
         logging::flush();
     }
@@ -509,9 +517,10 @@ impl Agent {
             .is_some_and(ConsoleManager::is_running)
     }
 
-    /// Stops the operator console, if one is running.
+    /// Stops the operator console, if one is running. It is kept until shutdown finishes, which
+    /// puts the terminal settings back.
     pub fn stop_console(&self) {
-        if let Some(console) = lock(&self.console).take() {
+        if let Some(console) = lock(&self.console).as_ref() {
             console.stop();
         }
     }

@@ -287,9 +287,67 @@ impl EofBudget {
 
 type ConsoleEditor = Editor<ConsoleHelper, DefaultHistory>;
 
+/// Marks the console stopped, and sends log lines straight to the terminal again, when the console
+/// thread ends, however it ends. A panic in the read loop would otherwise leave the agent treating
+/// Ctrl-C as the console's, and log lines going to a prompt nobody draws any more.
+struct ConsoleExit(Arc<AtomicBool>);
+
+impl Drop for ConsoleExit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+        logging::clear_console_sink();
+    }
+}
+
+/// The terminal settings stdin had before the console first drew a prompt.
+///
+/// The line editor puts the terminal in raw mode while it waits at a prompt and puts it back when
+/// a line arrives. A process that exits during that wait would leave the operator's terminal raw,
+/// with no echo and no line editing, so the shutdown puts these settings back.
+#[cfg(target_os = "linux")]
+struct SavedTerminal(Option<nix::sys::termios::Termios>);
+
+#[cfg(target_os = "linux")]
+impl SavedTerminal {
+    fn of_stdin() -> SavedTerminal {
+        SavedTerminal::capture(io::stdin())
+    }
+
+    fn capture(fd: impl std::os::fd::AsFd) -> SavedTerminal {
+        SavedTerminal(nix::sys::termios::tcgetattr(fd).ok())
+    }
+
+    fn restore_stdin(&self) {
+        self.restore_to(io::stdin());
+    }
+
+    fn restore_to(&self, fd: impl std::os::fd::AsFd) {
+        use nix::sys::termios::{SetArg, tcsetattr};
+        if let Some(settings) = &self.0
+            && let Err(e) = tcsetattr(fd, SetArg::TCSANOW, settings)
+        {
+            logging::debug(&format!("Could not restore the terminal settings: {e}"));
+        }
+    }
+}
+
+/// Only Linux needs its terminal handed back. The Windows console restores its own mode.
+#[cfg(not(target_os = "linux"))]
+struct SavedTerminal;
+
+#[cfg(not(target_os = "linux"))]
+impl SavedTerminal {
+    fn of_stdin() -> SavedTerminal {
+        SavedTerminal
+    }
+
+    fn restore_stdin(&self) {}
+}
+
 /// The running console.
 pub struct ConsoleManager {
     running: Arc<AtomicBool>,
+    terminal: SavedTerminal,
 }
 
 impl ConsoleManager {
@@ -302,6 +360,8 @@ impl ConsoleManager {
             return None;
         }
 
+        // Taken before the editor first touches the terminal.
+        let terminal = SavedTerminal::of_stdin();
         let running = Arc::new(AtomicBool::new(true));
         let (ready, opened) = mpsc::channel();
         let looping = running.clone();
@@ -309,14 +369,16 @@ impl ConsoleManager {
         // move between threads.
         let spawned = thread::Builder::new()
             .name("fenpos-agent-console".to_string())
-            .spawn(move || match open_editor(&agent) {
-                Ok(editor) => {
-                    let _ = ready.send(Ok(()));
-                    read_loop(editor, &agent, &looping);
-                }
-                Err(reason) => {
-                    looping.store(false, Ordering::SeqCst);
-                    let _ = ready.send(Err(reason));
+            .spawn(move || {
+                let _exit = ConsoleExit(looping.clone());
+                match open_editor(&agent) {
+                    Ok(editor) => {
+                        let _ = ready.send(Ok(()));
+                        read_loop(editor, &agent, &looping);
+                    }
+                    Err(reason) => {
+                        let _ = ready.send(Err(reason));
+                    }
                 }
             });
         if let Err(e) = spawned {
@@ -325,7 +387,7 @@ impl ConsoleManager {
         }
 
         match opened.recv() {
-            Ok(Ok(())) => Some(ConsoleManager { running }),
+            Ok(Ok(())) => Some(ConsoleManager { running, terminal }),
             Ok(Err(reason)) => {
                 log_disabled(&reason);
                 None
@@ -346,6 +408,13 @@ impl ConsoleManager {
     /// Whether the read loop is still taking lines.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    /// Puts the terminal settings back the way they were when the console started. Called once
+    /// the agent has shut down, just before the process exits, because a prompt may still be
+    /// waiting with the terminal in raw mode.
+    pub fn restore_terminal(&self) {
+        self.terminal.restore_stdin();
     }
 }
 
@@ -425,8 +494,6 @@ fn read_loop(mut editor: ConsoleEditor, agent: &Arc<Agent>, running: &AtomicBool
             }
         }
     }
-    running.store(false, Ordering::SeqCst);
-    logging::clear_console_sink();
 }
 
 /// Rebuilds the editor after stdin reported end-of-file, when that is worth doing.
@@ -460,5 +527,65 @@ fn reopen(
             ));
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// However the console thread ends, a panic included, the agent must stop treating a console
+    /// as present: it owns Ctrl-C while it runs, and log lines would keep going to a prompt that
+    /// nobody draws any more.
+    #[test]
+    fn a_console_thread_that_panics_still_clears_its_state() {
+        let running = Arc::new(AtomicBool::new(true));
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = captured.clone();
+        logging::set_console_sink(Box::new(move |line: &str| {
+            sink.lock().unwrap().push(line.to_string());
+        }));
+
+        let flag = running.clone();
+        let ended = thread::spawn(move || {
+            let _exit = ConsoleExit(flag);
+            panic!("a command broke the read loop");
+        })
+        .join();
+
+        assert!(ended.is_err());
+        assert!(!running.load(Ordering::SeqCst));
+        logging::info("a line after the console ended");
+        assert!(
+            !captured
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("a line after the console ended"))
+        );
+    }
+
+    /// The line editor holds the terminal in raw mode while it waits at a prompt. A process that
+    /// exits during that wait must hand the terminal back the way the console found it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_saved_terminal_settings_are_put_back() {
+        use nix::sys::termios::{LocalFlags, SetArg, cfmakeraw, tcgetattr, tcsetattr};
+
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let saved = SavedTerminal::capture(&pty.slave);
+        let before = tcgetattr(&pty.slave).unwrap();
+        assert!(before.local_flags.contains(LocalFlags::ICANON));
+        let mut raw = before.clone();
+        cfmakeraw(&mut raw);
+        tcsetattr(&pty.slave, SetArg::TCSANOW, &raw).unwrap();
+
+        saved.restore_to(&pty.slave);
+
+        let after = tcgetattr(&pty.slave).unwrap();
+        assert_eq!(after.local_flags, before.local_flags);
+        assert_eq!(after.input_flags, before.input_flags);
+        assert_eq!(after.output_flags, before.output_flags);
     }
 }
