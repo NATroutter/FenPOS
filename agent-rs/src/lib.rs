@@ -2,6 +2,7 @@ pub mod device;
 pub mod diagnostics;
 pub mod encoding;
 pub mod enums;
+pub mod link;
 pub mod logging;
 pub mod markup;
 pub mod print;
