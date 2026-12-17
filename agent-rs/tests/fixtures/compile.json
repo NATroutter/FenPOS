@@ -1029,5 +1029,109 @@
         "message": "<image> cannot print 'fenpos' at 50% of the paper: this agent holds no such image at that width. Only images the server has synced can be printed from here, at the width they were synced for."
       }
     }
+  },
+  {
+    "name": "error unclosed_tag",
+    "markup": "<bold>a",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"<bold>a\"}",
+    "expect": {
+      "error": {
+        "code": "unclosed_tag",
+        "message": "Tag <bold> was never closed"
+      }
+    }
+  },
+  {
+    "name": "error unexpected_close_tag",
+    "markup": "a</bold>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"a</bold>\"}",
+    "expect": {
+      "error": {
+        "code": "unexpected_close_tag",
+        "message": "</bold> does not match: no tag is open"
+      }
+    }
+  },
+  {
+    "name": "error invalid_align_scope",
+    "markup": "a<align to=center>b</align>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"a<align to=center>b</align>\"}",
+    "expect": {
+      "error": {
+        "code": "invalid_align_scope",
+        "message": "<align> must enclose the whole line, so nothing may precede it"
+      }
+    }
+  },
+  {
+    "name": "error invalid_wrap_scope",
+    "markup": "a<wrap>b</wrap>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"a<wrap>b</wrap>\"}",
+    "expect": {
+      "error": {
+        "code": "invalid_wrap_scope",
+        "message": "<wrap> must enclose the whole line, so nothing may precede it"
+      }
+    }
+  },
+  {
+    "name": "error invalid_rule_scope",
+    "markup": "a<hr>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"a<hr>\"}",
+    "expect": {
+      "error": {
+        "code": "invalid_rule_scope",
+        "message": "<hr> takes a whole line and must be alone on its line"
+      }
+    }
+  },
+  {
+    "name": "error invalid_block_scope",
+    "markup": "a<qr>x</qr>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"a<qr>x</qr>\"}",
+    "expect": {
+      "error": {
+        "code": "invalid_block_scope",
+        "message": "<qr> takes a whole line and must be alone on its line"
+      }
+    }
+  },
+  {
+    "name": "error unknown_attribute",
+    "markup": "<bold x=1>a</bold>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"<bold x=1>a</bold>\"}",
+    "expect": {
+      "error": {
+        "code": "unknown_attribute",
+        "message": "<bold> has no attribute 'x'"
+      }
+    }
+  },
+  {
+    "name": "error invalid_attribute",
+    "markup": "<feed lines=0>",
+    "columns": 32,
+    "codepage": "CP858",
+    "body": "{\"data\":\"<feed lines=0>\"}",
+    "expect": {
+      "error": {
+        "code": "invalid_attribute",
+        "message": "<feed> lines=0 is not accepted; expected a whole number from 1 to 255"
+      }
+    }
   }
 ]

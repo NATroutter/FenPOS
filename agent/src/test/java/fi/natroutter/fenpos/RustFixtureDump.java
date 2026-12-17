@@ -718,7 +718,25 @@ class RustFixtureDump {
         out.add(compile("error the bundled logo at a width it was not bundled at", "<image width=50>fenpos</image>",
                 32, Codepage.CP858, null, null, Outcome.FAILURE));
 
+        // Markup refusals reach the caller under the parser's own code, so each one is pinned too.
+        out.add(compileError("error unclosed_tag", "<bold>a", "unclosed_tag"));
+        out.add(compileError("error unexpected_close_tag", "a</bold>", "unexpected_close_tag"));
+        out.add(compileError("error invalid_align_scope", "a<align to=center>b</align>", "invalid_align_scope"));
+        out.add(compileError("error invalid_wrap_scope", "a<wrap>b</wrap>", "invalid_wrap_scope"));
+        out.add(compileError("error invalid_rule_scope", "a<hr>", "invalid_rule_scope"));
+        out.add(compileError("error invalid_block_scope", "a<qr>x</qr>", "invalid_block_scope"));
+        out.add(compileError("error unknown_attribute", "<bold x=1>a</bold>", "unknown_attribute"));
+        out.add(compileError("error invalid_attribute", "<feed lines=0>", "invalid_attribute"));
+
         return out;
+    }
+
+    /** A failing case at 32 columns in CP858 whose code is checked, so it cannot drift to another error. */
+    private static JsonObject compileError(String name, String markup, String code) {
+        JsonObject fixture = compile(name, markup, 32, Codepage.CP858, null, null, Outcome.FAILURE);
+        assertEquals(code, fixture.getAsJsonObject("expect").getAsJsonObject("error").get("code").getAsString(),
+                "compile case '" + name + "' failed with the wrong code");
+        return fixture;
     }
 
     private enum Outcome { SUCCESS, FAILURE, EITHER }
