@@ -94,6 +94,25 @@ describe("pushDeviceConfig", () => {
 		}
 		expect(frame.agent).toEqual(await globalAgentSettings());
 	});
+
+	it("sends each device's connection type", async () => {
+		const agent = await prisma.agent.create({ data: { name: "a1" } });
+		await prisma.device.create({ data: { agentId: agent.id, name: "bar", port: "COM3" } });
+		await prisma.device.create({
+			data: { agentId: agent.id, name: "lp", port: "usb/lp0", connection: "USB_PRINTER" },
+		});
+
+		const link = fakeLink(agent.id);
+		await pushDeviceConfig(link, agent.id);
+
+		const [frame] = link.frames;
+		if (frame?.type !== "config.sync") {
+			throw new Error("expected a config.sync frame");
+		}
+		const byName = Object.fromEntries(frame.devices.map((device) => [device.name, device]));
+		expect(byName.bar?.connection).toBe("SERIAL");
+		expect(byName.lp?.connection).toBe("USB_PRINTER");
+	});
 });
 
 /**

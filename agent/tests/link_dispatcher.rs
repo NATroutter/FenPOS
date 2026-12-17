@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use fenpos_agent::enums::{Align, Font, JobState, Linefeed, LogLevel};
+use fenpos_agent::enums::{Align, Connection, Font, JobState, Linefeed, LogLevel};
 use fenpos_agent::link::FrameSender;
 use fenpos_agent::link::codec::MAX_REPORTED_OUTSTANDING;
 use fenpos_agent::link::dispatcher::{LinkDispatcher, describe_port, dropped_devices_message};
@@ -769,6 +769,7 @@ fn clamps_a_port_description_to_what_the_server_will_accept() {
         -1,
         -1,
         &"s".repeat(200),
+        Connection::Serial,
     );
 
     assert_eq!(port.name.encode_utf16().count(), 256);
@@ -780,7 +781,14 @@ fn clamps_a_port_description_to_what_the_server_will_accept() {
 
 #[test]
 fn leaves_an_ordinary_usb_port_alone() {
-    let port = describe_port("/dev/ttyUSB0", "USB Serial", 0x1a86, 0x7523, "ABC123");
+    let port = describe_port(
+        "/dev/ttyUSB0",
+        "USB Serial",
+        0x1a86,
+        0x7523,
+        "ABC123",
+        Connection::Serial,
+    );
 
     assert_eq!(port.name, "/dev/ttyUSB0");
     assert_eq!(port.description, "USB Serial");
@@ -793,10 +801,24 @@ fn leaves_an_ordinary_usb_port_alone() {
 /// escaped before it reaches the server.
 #[test]
 fn escapes_what_the_device_reports_about_itself() {
-    let port = describe_port("COM3", "evil\nline {RED}", 1, 2, "s\u{7}");
+    let port = describe_port(
+        "COM3",
+        "evil\nline {RED}",
+        1,
+        2,
+        "s\u{7}",
+        Connection::Serial,
+    );
 
     assert_eq!(port.description, "evil\\u000Aline \\u007BRED}");
     assert_eq!(port.serial_number, "s\\u0007");
+}
+
+#[test]
+fn keeps_the_connection_type_a_port_was_listed_with() {
+    let port = describe_port("usb/lp0", "", 1, 2, "", Connection::UsbPrinter);
+
+    assert_eq!(port.connection, Connection::UsbPrinter);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -12,7 +12,7 @@ use std::time::Duration;
 use fenpos_agent::agent::{Agent, AgentOptions};
 use fenpos_agent::console::manager::dispatch_line;
 use fenpos_agent::console::output::ConsoleOutput;
-use fenpos_agent::enums::{Codepage, FlowControl, Parity};
+use fenpos_agent::enums::{Codepage, Connection, FlowControl, Parity};
 use fenpos_agent::link::frames::DeviceConfig;
 use fenpos_agent::logging;
 use fenpos_agent::print::settings::{AgentSettings, JobSettings};
@@ -139,6 +139,7 @@ pub fn device(name: &str) -> DeviceConfig {
         codepage: Codepage::Cp858,
         paused: false,
         max_queue_depth: 10,
+        connection: Connection::Serial,
     }
 }
 

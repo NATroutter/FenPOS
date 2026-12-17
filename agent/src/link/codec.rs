@@ -25,7 +25,9 @@ use super::frames::{
     JobsConfig, ServerFrame, Welcome, WireDirective, WireJob, WireLine, WireSpan,
 };
 use super::instant;
-use crate::enums::{Align, BarcodeSystem, Codepage, CutMode, FlowControl, Font, Linefeed, Parity};
+use crate::enums::{
+    Align, BarcodeSystem, Codepage, Connection, CutMode, FlowControl, Font, Linefeed, Parity,
+};
 use crate::markup::model;
 use crate::util::utf16;
 
@@ -286,6 +288,8 @@ fn read_device(device: &Fields) -> Result<DeviceConfig> {
         codepage: require_enum(device, "codepage", "Codepage", Codepage::parse_wire)?,
         paused: require_boolean(device, "paused")?,
         max_queue_depth: require_bounded_int(device, "maxQueueDepth", 1, 10_000)? as u32,
+        connection: optional_enum(device, "connection", "Connection", Connection::parse_wire)?
+            .unwrap_or(Connection::Serial),
     })
 }
 
@@ -739,6 +743,20 @@ fn require_enum<E>(
     }
 }
 
+/// Reads an enum constant that may be missing or null, which gives `None`. Anything else must be
+/// a known name, so a misspelt value is refused rather than quietly replaced by a default.
+fn optional_enum<E>(
+    parent: &Fields,
+    field: &str,
+    type_name: &str,
+    parse: fn(&str) -> Option<E>,
+) -> Result<Option<E>> {
+    match parent.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => require_enum(parent, field, type_name, parse).map(Some),
+    }
+}
+
 /// Serialises a frame for transmission.
 ///
 /// Fields are written in a fixed order with the `type` discriminator last, and absent optional
@@ -787,6 +805,7 @@ pub fn write(frame: &AgentFrame) -> String {
                     entry.number("vendorId", port.vendor_id);
                     entry.number("productId", port.product_id);
                     entry.string("serialNumber", &port.serial_number);
+                    entry.string("connection", port.connection.wire());
                     entry.finish()
                 })),
             );

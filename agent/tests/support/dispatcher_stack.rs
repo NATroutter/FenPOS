@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use fenpos_agent::device::registry::DeviceRegistry;
-use fenpos_agent::enums::{Codepage, FlowControl, Parity};
+use fenpos_agent::enums::{Codepage, Connection, FlowControl, Parity};
 use fenpos_agent::link::agent_log::AgentLog;
 use fenpos_agent::link::dispatcher::{
     ApplyConfig, DispatcherDeps, LinkDispatcher, dropped_devices_message,
@@ -176,6 +176,7 @@ pub fn device_with_depth(name: &str, depth: u32) -> DeviceConfig {
         codepage: Codepage::Cp858,
         paused: false,
         max_queue_depth: depth,
+        connection: Connection::Serial,
     }
 }
 

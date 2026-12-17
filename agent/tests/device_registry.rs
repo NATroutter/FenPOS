@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use fenpos_agent::device::registry::DeviceRegistry;
 use fenpos_agent::device::settings::{Device, LimitSettings};
-use fenpos_agent::enums::{Codepage, FlowControl, Parity};
+use fenpos_agent::enums::{Codepage, Connection, FlowControl, Parity};
 use fenpos_agent::link::frames::{AssetRaster, DeviceConfig};
 
 fn wire(
@@ -31,6 +31,7 @@ fn wire(
         codepage: Codepage::Cp858,
         paused: false,
         max_queue_depth: 7,
+        connection: Connection::Serial,
     }
 }
 
@@ -70,6 +71,16 @@ fn carries_every_serial_setting_through_unchanged() {
     assert_eq!(FlowControl::None, serial.flow_control);
     assert!(serial.auto_connect);
     assert!(serial.auto_reconnect);
+}
+
+#[test]
+fn carries_the_connection_type_into_the_serial_settings() {
+    let mut config = wire("lp", "usb/lp0", 5, 5000);
+    config.connection = Connection::UsbPrinter;
+
+    let device = Device::try_from(config).unwrap();
+
+    assert_eq!(Connection::UsbPrinter, device.serial.connection);
 }
 
 #[test]

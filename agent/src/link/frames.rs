@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::enums::{
-    Align, BarcodeSystem, Codepage, ConnectionStatus, CutMode, FlowControl, Font, JobState,
-    Linefeed, LogLevel, Parity,
+    Align, BarcodeSystem, Codepage, Connection, ConnectionStatus, CutMode, FlowControl, Font,
+    JobState, Linefeed, LogLevel, Parity,
 };
 use crate::print::settings::{AgentSettings, JobSettings};
 
@@ -119,6 +119,8 @@ pub struct SerialPort {
     pub product_id: i32,
     /// USB serial number, or empty when the adapter reports none.
     pub serial_number: String,
+    /// How the port is attached, which decides how it is opened.
+    pub connection: Connection,
 }
 
 /// The answer to a device command, in the agent's own words on failure.
@@ -302,6 +304,8 @@ pub struct DeviceConfig {
     pub codepage: Codepage,
     pub paused: bool,
     pub max_queue_depth: u32,
+    /// Absent on the wire from a server that predates USB printers, which means serial.
+    pub connection: Connection,
 }
 
 /// One stored image, already reduced to dots by the server for one paper width.

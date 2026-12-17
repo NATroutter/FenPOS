@@ -14,7 +14,7 @@ use std::time::Duration;
 use chrono::Utc;
 
 use fenpos_agent::device::settings::{Device, LimitSettings, PrintSettings, SerialSettings};
-use fenpos_agent::enums::{Codepage, FlowControl, JobState, Parity};
+use fenpos_agent::enums::{Codepage, Connection, FlowControl, JobState, Parity};
 use fenpos_agent::markup::images::NoImages;
 use fenpos_agent::print::CompiledJob;
 use fenpos_agent::print::job::{PayloadReleased, PrintJob};
@@ -82,6 +82,7 @@ fn device(name: &str, max_queue_depth: u32, paused: bool) -> Device {
         name: name.to_string(),
         serial: SerialSettings {
             port: "COM3".to_string(),
+            connection: Connection::Serial,
             baud_rate: 19200,
             data_bits: 8,
             stop_bits: 1,

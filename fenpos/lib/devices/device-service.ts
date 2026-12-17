@@ -1,7 +1,15 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { Codepage, type ConnectionStatus, FlowControl, Linefeed, Parity, UnsupportedPolicy } from "@/lib/domain/enums";
+import {
+	Codepage,
+	Connection,
+	type ConnectionStatus,
+	FlowControl,
+	Linefeed,
+	Parity,
+	UnsupportedPolicy,
+} from "@/lib/domain/enums";
 import { nameSchema } from "@/lib/domain/naming";
 import { ApiError } from "@/lib/errors";
 import { pushDeviceConfig } from "@/lib/link/agent-connection";
@@ -52,6 +60,7 @@ export interface DeviceSummary {
 export const deviceInputSchema = z.object({
 	name: nameSchema,
 	port: z.string().min(1, "A port is required.").max(256),
+	connection: Connection.schema,
 	baudRate: z.number().int().min(50).max(4_000_000),
 	dataBits: z.number().int().min(5).max(8),
 	stopBits: z.number().int().min(1).max(2),
@@ -73,6 +82,7 @@ export type DeviceInput = z.infer<typeof deviceInputSchema>;
 
 /** Sensible starting point for a new printer: 80mm thermal on a typical USB adapter. */
 export const DEVICE_DEFAULTS: Omit<DeviceInput, "name" | "port"> = {
+	connection: "SERIAL",
 	baudRate: 9600,
 	dataBits: 8,
 	stopBits: 1,

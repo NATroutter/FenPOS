@@ -8,7 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { permitsFor } from "@/lib/auth/permits";
 import { requirePagePermission } from "@/lib/auth/require-permission";
 import { prisma } from "@/lib/db";
-import type { Codepage, FlowControl, Linefeed, Parity, UnsupportedPolicy } from "@/lib/domain/enums";
+import type { Codepage, Connection, FlowControl, Linefeed, Parity, UnsupportedPolicy } from "@/lib/domain/enums";
 import { getAgentStatus } from "@/lib/link/device-status";
 import { isConnected } from "@/lib/link/registry";
 import { listDeviceOverrides, listVariables } from "@/lib/variables/variable-service";
@@ -74,6 +74,7 @@ export default async function DevicesPage() {
 						settings: {
 							name: device.name,
 							port: device.port,
+							connection: device.connection as Connection,
 							baudRate: device.baudRate,
 							dataBits: device.dataBits,
 							stopBits: device.stopBits,

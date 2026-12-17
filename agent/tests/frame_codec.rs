@@ -9,8 +9,8 @@
 //! the writer produces.
 
 use fenpos_agent::enums::{
-    Align, BarcodeSystem, Codepage, ConnectionStatus, CutMode, FlowControl, Font, JobState,
-    Linefeed, LogLevel, Parity,
+    Align, BarcodeSystem, Codepage, Connection, ConnectionStatus, CutMode, FlowControl, Font,
+    JobState, Linefeed, LogLevel, Parity,
 };
 use fenpos_agent::link::codec::{self, MAX_FRAME_BYTES, ProtocolError};
 use fenpos_agent::link::frames::{
@@ -160,6 +160,66 @@ fn reads_a_device_snapshot() {
     assert_eq!(Codepage::Cp858, device.codepage);
     assert!(!device.paused);
     assert_eq!(100, device.max_queue_depth);
+}
+
+/// A config sync with one device, `extra` spliced in after `maxQueueDepth`.
+fn device_with(extra: &str) -> String {
+    format!(
+        r#"{{"type":"config.sync","devices":[{{"name":"kitchen","port":"COM3","baudRate":9600,"dataBits":8,"stopBits":1,"parity":"NONE","flowControl":"NONE","writeTimeoutMs":5000,"autoConnect":true,"autoReconnect":true,"reconnectDelaySeconds":5,"columns":42,"codepage":"CP858","paused":false,"maxQueueDepth":100{extra}}}],"assets":[]}}"#
+    )
+}
+
+#[test]
+fn a_device_without_a_connection_is_serial() {
+    assert_eq!(
+        Connection::Serial,
+        config_sync(&device_with("")).devices[0].connection
+    );
+    assert_eq!(
+        Connection::Serial,
+        config_sync(&device_with(r#","connection":null"#)).devices[0].connection
+    );
+}
+
+#[test]
+fn a_usb_printer_device_reads_its_connection() {
+    let sync = config_sync(&device_with(r#","connection":"USB_PRINTER""#));
+    assert_eq!(Connection::UsbPrinter, sync.devices[0].connection);
+}
+
+#[test]
+fn an_unknown_connection_refuses_the_frame() {
+    let message = refusal(&device_with(r#","connection":"NETWORK""#));
+    assert!(message.contains("Connection"), "{message}");
+    assert!(message.contains("NETWORK"), "{message}");
+}
+
+#[test]
+fn a_device_with_an_unknown_key_still_reads() {
+    let sync = config_sync(&device_with(r#","futureField":1"#));
+    assert_eq!("kitchen", sync.devices[0].name);
+}
+
+#[test]
+fn ports_result_carries_each_ports_connection() {
+    let port = |name: &str, connection| SerialPort {
+        name: name.into(),
+        description: String::new(),
+        vendor_id: 0,
+        product_id: 0,
+        serial_number: String::new(),
+        connection,
+    };
+    assert_eq!(
+        r#"{"requestId":"r","ports":[{"name":"COM3","description":"","vendorId":0,"productId":0,"serialNumber":"","connection":"SERIAL"},{"name":"usb/lp0","description":"","vendorId":0,"productId":0,"serialNumber":"","connection":"USB_PRINTER"}],"type":"ports.result"}"#,
+        codec::write(&AgentFrame::PortsResult(PortsResult {
+            request_id: "r".into(),
+            ports: vec![
+                port("COM3", Connection::Serial),
+                port("usb/lp0", Connection::UsbPrinter)
+            ],
+        }))
+    );
 }
 
 #[test]
@@ -1106,6 +1166,7 @@ fn writes_a_ports_result_with_its_discriminator() {
             vendor_id: 0x1a86,
             product_id: 0x7523,
             serial_number: "ABC123".into(),
+            connection: Connection::Serial,
         }],
     }));
 
@@ -2006,7 +2067,7 @@ fn writes_every_frame_with_the_same_keys_in_the_same_order_as_before() {
         }))
     );
     assert_eq!(
-        r#"{"requestId":"req-1","ports":[{"name":"COM3","description":"USB Serial","vendorId":6790,"productId":29987,"serialNumber":"ABC123"}],"type":"ports.result"}"#,
+        r#"{"requestId":"req-1","ports":[{"name":"COM3","description":"USB Serial","vendorId":6790,"productId":29987,"serialNumber":"ABC123","connection":"SERIAL"}],"type":"ports.result"}"#,
         codec::write(&AgentFrame::PortsResult(PortsResult {
             request_id: "req-1".into(),
             ports: vec![SerialPort {
@@ -2015,6 +2076,7 @@ fn writes_every_frame_with_the_same_keys_in_the_same_order_as_before() {
                 vendor_id: 0x1a86,
                 product_id: 0x7523,
                 serial_number: "ABC123".into(),
+                connection: Connection::Serial,
             }],
         }))
     );

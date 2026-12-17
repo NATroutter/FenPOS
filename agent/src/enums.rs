@@ -111,6 +111,21 @@ impl Codepage {
 }
 
 wire_enum!(
+    /// How a printer is attached to the machine the agent runs on.
+    Connection { Serial => "SERIAL", UsbPrinter => "USB_PRINTER" }
+);
+
+impl Connection {
+    /// Human-readable name for console output and log lines.
+    pub fn label(self) -> &'static str {
+        match self {
+            Connection::Serial => "serial",
+            Connection::UsbPrinter => "USB printer",
+        }
+    }
+}
+
+wire_enum!(
     /// State of a device's serial connection. Only `Connected` accepts print jobs.
     ConnectionStatus {
         Connected => "CONNECTED",

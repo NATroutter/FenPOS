@@ -3,6 +3,7 @@ import {
 	Align,
 	BarcodeSystem,
 	Codepage,
+	Connection,
 	ConnectionStatus,
 	Font,
 	JobStatus,
@@ -381,6 +382,7 @@ export type CompiledJob = z.infer<typeof compiledJobSchema>;
 export const deviceConfigSchema = z.object({
 	name: deviceNameSchema,
 	port: z.string().min(1).max(WIRE_LIMITS.maxPortChars),
+	connection: Connection.schema,
 	baudRate: z.number().int().min(50).max(4_000_000),
 	dataBits: z.number().int().min(5).max(8),
 	stopBits: z.number().int().min(1).max(2),
@@ -630,6 +632,8 @@ export const serialPortSchema = z.object({
 	vendorId: z.number().int().min(0).max(0xffff),
 	productId: z.number().int().min(0).max(0xffff),
 	serialNumber: z.string().max(128),
+	/** Agents that predate USB printers send no value, and every port they list is serial. */
+	connection: Connection.schema.default("SERIAL"),
 });
 
 /** Agent to server: the answer to a scan. */

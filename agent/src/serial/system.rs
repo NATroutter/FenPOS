@@ -7,7 +7,7 @@ use std::fmt;
 use std::io;
 
 use crate::device::settings::SerialSettings;
-use crate::enums::Parity;
+use crate::enums::{Connection, Parity};
 
 /// One serial port as the system reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub struct PortInfo {
     /// USB product id, 0 for a port that is not USB.
     pub product_id: i32,
     pub serial_number: Option<String>,
+    /// How the port is attached.
+    pub connection: Connection,
 }
 
 /// An open port, reduced to what printing needs.
@@ -324,6 +326,7 @@ fn list_system_ports() -> Vec<PortInfo> {
                     vendor_id: clamp_id(usb.vendor_id),
                     product_id: clamp_id(usb.product_id),
                     serial_number: usb.serial,
+                    connection: Connection::Serial,
                 },
                 None => {
                     let (description, vendor_id, product_id, serial_number) = crate_identity(info);
@@ -333,6 +336,7 @@ fn list_system_ports() -> Vec<PortInfo> {
                         vendor_id,
                         product_id,
                         serial_number,
+                        connection: Connection::Serial,
                     }
                 }
             }
@@ -349,6 +353,7 @@ fn list_system_ports() -> Vec<PortInfo> {
                 vendor_id: 0,
                 product_id: 0,
                 serial_number: None,
+                connection: Connection::Serial,
             });
         }
     }
@@ -370,6 +375,7 @@ fn list_system_ports() -> Vec<PortInfo> {
                 vendor_id,
                 product_id,
                 serial_number,
+                connection: Connection::Serial,
             }
         })
         .collect()

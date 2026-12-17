@@ -298,6 +298,7 @@ fn scan_prints_the_port_table() {
         vendor_id: 0,
         product_id: 0,
         serial_number: Some("  ".to_string()),
+        connection: fenpos_agent::enums::Connection::Serial,
     };
     let harness = ConsoleHarness::start_with(
         "scan",

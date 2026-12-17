@@ -22,6 +22,7 @@ macro_rules! round_trips {
 round_trips!(align_round_trips, Align);
 round_trips!(barcode_system_round_trips, BarcodeSystem);
 round_trips!(codepage_round_trips, Codepage);
+round_trips!(connection_round_trips, Connection);
 round_trips!(connection_status_round_trips, ConnectionStatus);
 round_trips!(cut_mode_round_trips, CutMode);
 round_trips!(flow_control_round_trips, FlowControl);
@@ -73,6 +74,14 @@ fn each_codepage_selects_its_escpos_table() {
     for (codepage, table) in expected {
         assert_eq!(table, codepage.escpos_table(), "{codepage:?}");
     }
+}
+
+#[test]
+fn connection_wires_and_labels() {
+    let wires: Vec<&str> = Connection::ALL.iter().map(|c| c.wire()).collect();
+    assert_eq!(vec!["SERIAL", "USB_PRINTER"], wires);
+    assert_eq!("serial", Connection::Serial.label());
+    assert_eq!("USB printer", Connection::UsbPrinter.label());
 }
 
 #[test]

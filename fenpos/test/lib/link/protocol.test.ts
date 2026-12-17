@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
 	agentSettingsSchema,
 	configSyncSchema,
+	deviceConfigSchema,
 	directiveSchema,
 	FrameTooLargeError,
 	IMAGE_LIMITS,
@@ -13,6 +14,7 @@ import {
 	MAX_FRAME_BYTES,
 	PROTOCOL_VERSION,
 	parseAgentFrame,
+	portsResultSchema,
 	serialiseServerFrame,
 } from "@/lib/link/protocol";
 
@@ -341,11 +343,53 @@ describe("serialiseServerFrame", () => {
 					codepage: "CP858",
 					paused: false,
 					maxQueueDepth: 100,
+					connection: "SERIAL",
 				},
 			],
 			assets: [],
 		});
 		expect(JSON.parse(text).devices[0].codepage).toBe("CP858");
+	});
+});
+
+describe("connection on the wire", () => {
+	const scanEntry = { name: "COM3", description: "", vendorId: 0, productId: 0, serialNumber: "" };
+	const scan = (entry: Record<string, unknown>) => ({ type: "ports.result", requestId: "r1", ports: [entry] });
+
+	it("a scan entry from an older agent is serial", () => {
+		const parsed = portsResultSchema.parse(scan(scanEntry));
+		expect(parsed.ports[0]?.connection).toBe("SERIAL");
+	});
+
+	it("keeps a USB printer scan entry", () => {
+		const parsed = portsResultSchema.parse(scan({ ...scanEntry, connection: "USB_PRINTER" }));
+		expect(parsed.ports[0]?.connection).toBe("USB_PRINTER");
+	});
+
+	it("refuses an unknown connection on a scan entry", () => {
+		expect(() => portsResultSchema.parse(scan({ ...scanEntry, connection: "NETWORK" }))).toThrow();
+	});
+
+	it("requires a connection on a device the server sends", () => {
+		const device = {
+			name: "kitchen",
+			port: "COM3",
+			baudRate: 9600,
+			dataBits: 8,
+			stopBits: 1,
+			parity: "NONE",
+			flowControl: "NONE",
+			writeTimeoutMs: 5000,
+			autoConnect: true,
+			autoReconnect: true,
+			reconnectDelaySeconds: 5,
+			columns: 42,
+			codepage: "CP858",
+			paused: false,
+			maxQueueDepth: 100,
+		};
+		expect(deviceConfigSchema.safeParse(device).success).toBe(false);
+		expect(deviceConfigSchema.safeParse({ ...device, connection: "SERIAL" }).success).toBe(true);
 	});
 });
 

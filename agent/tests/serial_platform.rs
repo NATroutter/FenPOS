@@ -230,6 +230,7 @@ mod linux {
     fn pty_settings(parity: Parity, flow: FlowControl) -> SerialSettings {
         SerialSettings {
             port: "pty".to_string(),
+            connection: fenpos_agent::enums::Connection::Serial,
             baud_rate: 9600,
             data_bits: 8,
             stop_bits: 1,
@@ -495,6 +496,7 @@ mod windows {
     fn settings(parity: Parity, flow: FlowControl) -> SerialSettings {
         SerialSettings {
             port: "COM3".to_string(),
+            connection: fenpos_agent::enums::Connection::Serial,
             baud_rate: 9600,
             data_bits: 8,
             stop_bits: 1,

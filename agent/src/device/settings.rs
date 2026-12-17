@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::enums::{Codepage, FlowControl, Linefeed, Parity, UnsupportedPolicy};
+use crate::enums::{Codepage, Connection, FlowControl, Linefeed, Parity, UnsupportedPolicy};
 use crate::link::frames::DeviceConfig;
 
 /// Settings that cannot describe a working device.
@@ -37,6 +37,8 @@ impl std::error::Error for InvalidSettings {}
 pub struct SerialSettings {
     /// OS port name, such as `COM3` or `/dev/ttyUSB0`.
     pub port: String,
+    /// How the port is attached, which decides how it is opened.
+    pub connection: Connection,
     pub baud_rate: u32,
     pub data_bits: u8,
     pub stop_bits: u8,
@@ -215,6 +217,7 @@ impl TryFrom<DeviceConfig> for Device {
             name: config.name,
             serial: SerialSettings {
                 port: config.port,
+                connection: config.connection,
                 baud_rate: config.baud_rate,
                 data_bits: config.data_bits,
                 stop_bits: config.stop_bits,

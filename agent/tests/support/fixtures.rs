@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use fenpos_agent::device::settings::{Device, LimitSettings, PrintSettings, SerialSettings};
-use fenpos_agent::enums::{Codepage, FlowControl, Parity};
+use fenpos_agent::enums::{Codepage, Connection, FlowControl, Parity};
 use serde_json::Value;
 
 /// Reads a golden fixture file from `tests/fixtures`.
@@ -64,6 +64,7 @@ pub fn device(name: &str, columns: u16, codepage: Codepage) -> Device {
         name: name.to_string(),
         serial: SerialSettings {
             port: "COM3".to_string(),
+            connection: Connection::Serial,
             baud_rate: 19200,
             data_bits: 8,
             stop_bits: 1,
@@ -89,6 +90,7 @@ pub fn codepage(name: &str) -> Codepage {
 pub fn unit_serial() -> SerialSettings {
     SerialSettings {
         port: "COM3".to_string(),
+        connection: Connection::Serial,
         baud_rate: 9600,
         data_bits: 8,
         stop_bits: 1,

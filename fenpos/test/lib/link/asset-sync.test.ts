@@ -49,6 +49,7 @@ function device(name: string, columns: number): DeviceConfig {
 		codepage: "CP858",
 		paused: false,
 		maxQueueDepth: 100,
+		connection: "SERIAL",
 	};
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
 	Align,
 	Codepage,
+	Connection,
 	ConnectionStatus,
 	FlowControl,
 	Font,
@@ -55,6 +56,7 @@ describe("rust enum parity", () => {
 	const cases: ReadonlyArray<[string, string, readonly string[]]> = [
 		["Align", "Align", Align.values],
 		["Codepage", "Codepage", Codepage.values],
+		["Connection", "Connection", Connection.values],
 		["ConnectionStatus", "ConnectionStatus", ConnectionStatus.values],
 		["FlowControl", "FlowControl", FlowControl.values],
 		["Font", "Font", Font.values],

@@ -25,6 +25,7 @@ import { Spinner } from "@/components/ui/spinner";
 import {
 	Codepage,
 	type Codepage as CodepageValue,
+	type Connection as ConnectionValue,
 	FlowControl,
 	type FlowControl as FlowControlValue,
 	Linefeed,
@@ -47,6 +48,7 @@ const COLUMN_PRESETS = [32, 42, 48] as const;
 export interface DeviceFormValues {
 	name: string;
 	port: string;
+	connection: ConnectionValue;
 	baudRate: number;
 	dataBits: number;
 	stopBits: number;
@@ -84,6 +86,7 @@ export interface OverridableVariable {
 export const EMPTY_DEVICE: DeviceFormValues = {
 	name: "",
 	port: "",
+	connection: "SERIAL",
 	baudRate: 9600,
 	dataBits: 8,
 	stopBits: 1,

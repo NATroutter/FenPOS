@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use fenpos_agent::device::settings::SerialSettings;
-use fenpos_agent::enums::{FlowControl, LogLevel, Parity};
+use fenpos_agent::enums::{Connection, FlowControl, LogLevel, Parity};
 use fenpos_agent::logging::Reporter;
 use fenpos_agent::serial::system::{OpenError, PortInfo, PortProvider, RawPort};
 
@@ -220,6 +220,7 @@ pub fn usb_port(name: &str, serial: Option<&str>) -> PortInfo {
         vendor_id: 0x0403,
         product_id: 0x6001,
         serial_number: serial.map(str::to_string),
+        connection: Connection::Serial,
     }
 }
 
@@ -227,6 +228,7 @@ pub fn usb_port(name: &str, serial: Option<&str>) -> PortInfo {
 pub fn serial_settings(port: &str) -> SerialSettings {
     SerialSettings {
         port: port.to_string(),
+        connection: Connection::Serial,
         baud_rate: 9600,
         data_bits: 8,
         stop_bits: 1,

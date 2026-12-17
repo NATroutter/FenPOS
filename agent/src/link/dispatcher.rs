@@ -36,7 +36,7 @@ use super::raw_limit::RawWriteLimit;
 use super::{FrameSender, NoLink, ProtocolError, ir};
 use crate::device::registry::DeviceRegistry;
 use crate::device::settings::Device;
-use crate::enums::JobState;
+use crate::enums::{Connection, JobState};
 use crate::logging;
 use crate::print::CompiledJob;
 use crate::print::job::{JobListener, PrintJob};
@@ -278,6 +278,7 @@ pub fn describe_port(
     vendor_id: i32,
     product_id: i32,
     serial_number: &str,
+    connection: Connection,
 ) -> SerialPort {
     SerialPort {
         name: clamp(&safe(name), MAX_PORT_NAME_UNITS),
@@ -285,6 +286,7 @@ pub fn describe_port(
         vendor_id: vendor_id.max(0),
         product_id: product_id.max(0),
         serial_number: clamp(&safe(serial_number), MAX_PORT_SERIAL_UNITS),
+        connection,
     }
 }
 
@@ -530,6 +532,7 @@ impl Shared {
                 port.vendor_id,
                 port.product_id,
                 port.serial_number.as_deref().unwrap_or(""),
+                port.connection,
             ));
         }
         logging::info(&format!(
@@ -953,7 +956,7 @@ fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::enums::{Codepage, FlowControl, Linefeed, Parity};
+    use crate::enums::{Codepage, Connection, FlowControl, Linefeed, Parity};
     use crate::print::settings::JobSettings;
     use crate::serial::system::SystemPorts;
 
@@ -984,6 +987,7 @@ mod tests {
             codepage: Codepage::Cp858,
             paused: false,
             max_queue_depth: 10,
+            connection: Connection::Serial,
         })
         .unwrap()
     }

@@ -635,6 +635,7 @@ export async function pushDeviceConfig(link: AgentLink, agentId: string): Promis
 			const parsed = deviceConfigSchema.safeParse({
 				name: row.name,
 				port: row.port,
+				connection: row.connection,
 				baudRate: row.baudRate,
 				dataBits: row.dataBits,
 				stopBits: row.stopBits,
