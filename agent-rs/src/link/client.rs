@@ -16,11 +16,12 @@
 //!
 //! Tasks. One task per started link owns the reconnect loop and its backoff. While connected, it
 //! reads the socket and hands each parsed frame to the dispatcher's channel, and a second task
-//! writes whatever [`FrameSender::send`] queued. The reader only waits on the channel when the
-//! dispatcher has fallen several frames behind, so pings keep being answered while one frame is
-//! being acted on. `send`, `start`, `stop` and `state` take short locks and never wait on the
-//! network, so they are safe from any thread.
+//! writes whatever [`FrameSender::send`] queued. The reader never stops reading the socket to wait
+//! for the dispatcher: frames the channel cannot take yet wait in a bounded local queue, so pings
+//! keep being answered however long one frame takes to act on. `send`, `start`, `stop` and
+//! `state` take short locks and never wait on the network, so they are safe from any thread.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -101,6 +102,17 @@ pub const MAX_REPORTED_MESSAGE_UNITS: usize = 512;
 /// down, because the server settles everything it missed on the next handshake.
 const OUTBOUND_QUEUE: usize = 64;
 
+/// Most raw frame text, in UTF-8 bytes, held between the socket and the dispatcher.
+///
+/// The socket is read continuously so pings are always answered, even while the dispatcher is
+/// busy with one slow frame. What it has not taken yet waits here. Two maximum frames is far more
+/// than any burst a working server sends, so reaching it means the server is outrunning this agent
+/// without limit, and the link is closed rather than letting memory grow.
+pub const MAX_PENDING_FRAME_BYTES: usize = 2 * codec::MAX_FRAME_BYTES;
+
+/// Sent in the close frame when frames the dispatcher has not taken reach the pending limit.
+const TOO_MANY_PENDING: &str = "too many unhandled frames";
+
 /// Sent in the close frame when the agent shuts down.
 const SHUTDOWN_REASON: &str = "agent shutting down";
 
@@ -167,11 +179,21 @@ pub struct LinkClient {
     runtime: Option<Handle>,
     /// Replaces the backoff's waits when set, so a test can run many attempts quickly.
     retry_delay: Option<Duration>,
+    /// Most raw text, in bytes, of frames read but not yet taken by the dispatcher.
+    pending_limit: usize,
     inner: Mutex<Inner>,
     /// Failed attempts since the last success, mirrored from the backoff the loop owns.
     attempts: AtomicU64,
     unpaired: Mutex<Option<UnpairedHandler>>,
     outstanding: Mutex<OutstandingSupplier>,
+}
+
+/// What woke the reader.
+enum Event<'a> {
+    /// The dispatcher's channel has room for the oldest waiting frame, or has closed.
+    Room(Result<mpsc::Permit<'a, ServerFrame>, mpsc::error::SendError<()>>),
+    /// The socket produced something, or ended.
+    Read(Option<Result<Message, tungstenite::Error>>),
 }
 
 /// How one connection ended.
@@ -197,7 +219,7 @@ impl LinkClient {
         info: AgentInfo,
         frames: mpsc::Sender<ServerFrame>,
     ) -> Arc<LinkClient> {
-        LinkClient::build(store, info, frames, None)
+        LinkClient::build(store, info, frames, None, MAX_PENDING_FRAME_BYTES)
     }
 
     /// The same, waiting a fixed `delay` between attempts instead of backing off.
@@ -208,7 +230,19 @@ impl LinkClient {
         frames: mpsc::Sender<ServerFrame>,
         delay: Duration,
     ) -> Arc<LinkClient> {
-        LinkClient::build(store, info, frames, Some(delay))
+        LinkClient::build(store, info, frames, Some(delay), MAX_PENDING_FRAME_BYTES)
+    }
+
+    /// The same, also holding at most `pending_bytes` of frames the dispatcher has not taken yet.
+    #[doc(hidden)]
+    pub fn with_pending_limit(
+        store: Arc<IdentityStore>,
+        info: AgentInfo,
+        frames: mpsc::Sender<ServerFrame>,
+        delay: Duration,
+        pending_bytes: usize,
+    ) -> Arc<LinkClient> {
+        LinkClient::build(store, info, frames, Some(delay), pending_bytes)
     }
 
     fn build(
@@ -216,6 +250,7 @@ impl LinkClient {
         info: AgentInfo,
         frames: mpsc::Sender<ServerFrame>,
         retry_delay: Option<Duration>,
+        pending_limit: usize,
     ) -> Arc<LinkClient> {
         Arc::new(LinkClient {
             store,
@@ -223,6 +258,7 @@ impl LinkClient {
             frames,
             runtime: Handle::try_current().ok(),
             retry_delay,
+            pending_limit,
             inner: Mutex::new(Inner {
                 state: LinkState::Idle,
                 identity: None,
@@ -509,6 +545,11 @@ impl LinkClient {
     }
 
     /// Reads frames off one socket.
+    ///
+    /// The socket is read at all times, so pings are answered however far behind the dispatcher
+    /// is. Parsed frames the dispatcher's channel cannot take yet wait in `pending`, in the order
+    /// they arrived, and move into the channel as it frees up. A stop drops whatever is still
+    /// waiting.
     async fn read(
         &self,
         source: &mut Reader,
@@ -516,14 +557,32 @@ impl LinkClient {
         close: oneshot::Sender<CloseFrame>,
     ) -> Ended {
         let mut close = Some(close);
+        let mut pending: VecDeque<(ServerFrame, usize)> = VecDeque::new();
+        let mut pending_bytes = 0usize;
         loop {
-            let item = tokio::select! {
+            let event = tokio::select! {
                 biased;
                 _ = stop.changed() => {
                     drain(source).await;
                     return Ended::Stopped;
                 }
-                item = source.next() => item,
+                permit = self.frames.reserve(), if !pending.is_empty() => Event::Room(permit),
+                item = source.next() => Event::Read(item),
+            };
+            let item = match event {
+                Event::Room(Ok(permit)) => {
+                    if let Some((frame, size)) = pending.pop_front() {
+                        pending_bytes -= size;
+                        permit.send(frame);
+                    }
+                    continue;
+                }
+                Event::Room(Err(_)) => {
+                    request_close(&mut close, SHUTDOWN_REASON);
+                    drain(source).await;
+                    return Ended::Orphaned;
+                }
+                Event::Read(item) => item,
             };
             match item {
                 Some(Ok(Message::Text(text))) => {
@@ -535,22 +594,20 @@ impl LinkClient {
                         frame.type_name(),
                         utf16::len(text.as_str())
                     ));
-                    // Waits only when the dispatcher is several frames behind. Until then the
-                    // socket keeps being read, which is what keeps pings answered.
-                    tokio::select! {
-                        biased;
-                        _ = stop.changed() => {
-                            drain(source).await;
-                            return Ended::Stopped;
-                        }
-                        sent = self.frames.send(frame) => {
-                            if sent.is_err() {
-                                request_close(&mut close, SHUTDOWN_REASON);
-                                drain(source).await;
-                                return Ended::Orphaned;
-                            }
-                        }
+                    let size = text.len();
+                    if pending_bytes + size > self.pending_limit {
+                        logging::error(&format!(
+                            "The server sent more than {} bytes of frames the dispatcher has not taken yet. Closing the link.",
+                            self.pending_limit
+                        ));
+                        request_close(&mut close, TOO_MANY_PENDING);
+                        return Ended::Lost(format!(
+                            "more than {} bytes of frames were waiting to be handled",
+                            self.pending_limit
+                        ));
                     }
+                    pending_bytes += size;
+                    pending.push_back((frame, size));
                 }
                 Some(Ok(Message::Close(frame))) => {
                     let (code, reason) = match &frame {

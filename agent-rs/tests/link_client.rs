@@ -246,6 +246,70 @@ async fn answers_a_ping_while_a_frame_is_still_being_handled() {
     handler.abort();
 }
 
+/// The server pings on a fixed heartbeat and terminates a link that does not answer. After an
+/// outage it sends a configuration and then every pending job at once, so frames pile up behind
+/// one slow handler. The socket must still be read while they wait, and they must still arrive in
+/// the order they were sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_a_ping_while_many_frames_wait_behind_a_busy_handler() {
+    let _gate = exclusive().await;
+    let server = FakeLinkServer::start().await;
+    let (_dir, store) = paired_store("backlog", &server.uri(), "token");
+    let (frames, mut handled) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    client.start();
+    await_frame(&server).await;
+
+    let held = 8;
+    for i in 1..=held {
+        server.send(format!(r#"{{"type":"job.cancel","jobId":"j{i}"}}"#));
+    }
+    server.send_ping();
+
+    assert!(
+        server.await_pong(Duration::from_secs(2)).await,
+        "no pong while frames waited for the handler: the socket is not being read"
+    );
+    for i in 1..=held {
+        let frame = tokio::time::timeout(PATIENCE, handled.recv())
+            .await
+            .expect("a held frame was never delivered")
+            .expect("the link closed the channel");
+        let ServerFrame::JobCancel { job_id } = frame else {
+            panic!("unexpected frame {frame:?}");
+        };
+        assert_eq!(job_id, format!("j{i}"));
+    }
+    assert_eq!(server.connections(), 1);
+    client.shutdown().await;
+}
+
+/// Frames held for the handler are bounded. A server that outruns the agent without limit gets
+/// the link closed, and the agent reconnects as it would after any other close.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closes_and_reconnects_when_unhandled_frames_pass_the_limit() {
+    let _gate = exclusive().await;
+    let server = FakeLinkServer::start().await;
+    let (_dir, store) = paired_store("overrun", &server.uri(), "token");
+    let (frames, _handled) = mpsc::channel(1);
+    let frame = r#"{"type":"job.cancel","jobId":"j1"}"#;
+    let client = LinkClient::with_pending_limit(store, info(), frames, IMPATIENT, frame.len() * 5);
+    client.start();
+    await_frame(&server).await;
+
+    for _ in 0..10 {
+        server.send(frame);
+    }
+
+    let refused = await_lines("frames the dispatcher has not taken", 1).await;
+    assert!(refused[0].contains("Closing the link"), "{}", refused[0]);
+    let close = server.await_close(PATIENCE).await.expect("no close frame");
+    assert_eq!(close.code, 1000);
+    assert_eq!(close.reason, "too many unhandled frames");
+    assert!(server.await_connections(2, PATIENCE).await, "no reconnect");
+    client.shutdown().await;
+}
+
 /// The close reason comes from the far end of the socket. Unescaped, a newline in one lets it
 /// forge what reads as a second, unrelated log entry, and a brace reaches the colour pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
