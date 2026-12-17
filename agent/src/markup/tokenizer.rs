@@ -8,8 +8,8 @@
 //! The server's tokenizer also substitutes variables. The agent has none, so a brace is ordinary
 //! text.
 //!
-//! The source is walked as UTF-16 units so that every column matches the one the Java agent and
-//! the server report, including after a character outside the basic plane.
+//! The source is walked as UTF-16 units so that every column matches the one the server reports,
+//! including after a character outside the basic plane.
 
 use super::attributes::RawAttribute;
 use super::error::{self, MarkupError};

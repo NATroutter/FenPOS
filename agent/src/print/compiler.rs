@@ -116,7 +116,8 @@ pub fn compile(
 fn parse_object(body: &str) -> Result<Map<String, Value>, PrintRequestError> {
     let not_an_object = || PrintRequestError::of("invalid_json", "Body must be a JSON object");
 
-    // Gson reads a document holding nothing but whitespace as JSON null, which is not an object.
+    // A body of nothing but whitespace holds no object, so it gets the same answer as any other
+    // body that is not one, not the answer for malformed JSON.
     if body.trim_matches([' ', '\t', '\n', '\r']).is_empty() {
         return Err(not_an_object());
     }
@@ -132,9 +133,9 @@ fn parse_object(body: &str) -> Result<Map<String, Value>, PrintRequestError> {
 
 /// Rejects a body carrying anything but `data` and `linefeed`.
 ///
-/// Checked rather than ignored because `wrap` changed behaviour when it was removed: a caller
-/// still sending it would otherwise get silently wrapped output and no way to find out why. The
-/// first unknown key in document order is the one named, as Gson's ordered object reported it.
+/// Checked rather than ignored, because a caller sending a field this endpoint does not take,
+/// such as `wrap`, would otherwise get output it did not ask for and no way to find out why. The
+/// first unknown key in document order is the one named.
 fn require_known_fields(body: &str, root: &Map<String, Value>) -> Result<(), PrintRequestError> {
     if root
         .keys()

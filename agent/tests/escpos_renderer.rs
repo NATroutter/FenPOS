@@ -431,8 +431,7 @@ fn restates_style_after_an_image_because_the_raster_writes_its_own_preamble() {
 }
 
 /// A symbology refusing its content arrives as a symbol encoding error carrying the
-/// encoder's own words. The Java test also checks the wrapped cause, which has no Rust
-/// counterpart, so the whole message is pinned instead.
+/// encoder's own words, so the whole message is pinned.
 #[test]
 fn reports_an_encoder_refusal_as_an_encoding_failure_carrying_its_cause() {
     let refusal = err(&[directive_line(
@@ -480,11 +479,11 @@ fn renders_a_code128_payload_exactly_at_the_length_byte_and_refuses_one_characte
 }
 
 // -------------------------------------------------------------------------
-// Length fields the Java library wrapped silently
+// Length fields too large for their bytes
 // -------------------------------------------------------------------------
 
-/// The QR store command declares its length in two bytes. escpos-coffee masked the length,
-/// so the printer would have read the wrong amount of data and consumed the rest of the job.
+/// The QR store command declares its length in two bytes. A masked length would make the printer
+/// read the wrong amount of data and consume the rest of the job.
 #[test]
 fn refuses_a_qr_whose_length_would_wrap() {
     let refusal = err(&[directive_line(Align::Left, qr(&"A".repeat(70_000), 6))]);
@@ -822,8 +821,8 @@ fn matches_java_for_every_barcode_symbology() {
     }
 }
 
-/// Java's `\d` and `\p{Upper}` are ASCII-only, and `String.matches` needs the whole input,
-/// so each of these is refused with the library's own pattern text.
+/// The published patterns mean ASCII digits and capitals and must match the whole input, so each
+/// of these is refused with the published pattern text.
 #[test]
 fn refuses_barcode_content_with_the_library_message() {
     let cases = [
@@ -1016,7 +1015,7 @@ fn ignores_unresolved_fills_as_java_does() {
 }
 
 // -------------------------------------------------------------------------
-// Refusals the Java library made that only a hand-built directive can reach
+// Refusals that only a hand-built directive can reach
 // -------------------------------------------------------------------------
 
 #[test]

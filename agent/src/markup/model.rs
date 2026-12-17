@@ -1,7 +1,7 @@
 //! The print-line model every parser, wrapper and renderer works on.
 //!
-//! Each constructor that guards an invariant returns a `ModelError` carrying the message
-//! the Java agent used, so errors read the same on both sides of the link.
+//! Each constructor that guards an invariant returns a `ModelError` carrying the same message the
+//! server gives for that mistake, so errors read the same on both sides of the link.
 
 use std::fmt;
 use std::sync::Arc;

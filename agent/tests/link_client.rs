@@ -313,7 +313,7 @@ async fn closes_and_reconnects_when_unhandled_frames_pass_the_limit() {
 }
 
 /// The close reason comes from the far end of the socket. Unescaped, a newline in one lets it
-/// forge what reads as a second, unrelated log entry, and a brace reaches the colour pass.
+/// forge what reads as a second, unrelated log entry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn escapes_the_servers_close_reason_before_logging_it() {
     let _gate = exclusive().await;

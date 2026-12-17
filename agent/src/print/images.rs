@@ -25,9 +25,9 @@ const DOTS_PER_COLUMN: u32 = 12;
 /// How wide an image prints, in dots, at least one.
 ///
 /// Mirrors the server's `printedWidthDots`, rounding half up included: this is a lookup key and
-/// both sides must produce the same integer. Integer arithmetic gives the same answer as Java's
-/// `Math.round` on the quotient, because the quotient is a whole number of hundredths and only an
-/// exact half could round differently, which both round up.
+/// both sides must produce the same integer. Integer arithmetic gives the same answer as rounding
+/// the quotient half up in floating point, because the quotient is a whole number of hundredths
+/// and only an exact half could round differently, which both round up.
 pub(crate) fn printed_width_dots(width_percent: u8, columns: u16) -> u32 {
     let paper = u32::from(columns) * DOTS_PER_COLUMN;
     ((paper * u32::from(width_percent) + 50) / 100).max(1)

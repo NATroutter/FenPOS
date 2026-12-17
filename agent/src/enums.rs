@@ -1,7 +1,7 @@
 //! Enumerations shared by the wire protocol, the device configuration and the renderer.
 //!
-//! Every variant is the CamelCase form of a Java constant and `wire()` returns the Java
-//! constant name, which is what travels in frames and configuration files.
+//! `wire()` returns the name that travels in frames and configuration files, in upper case.
+//! The variants are the same names in CamelCase.
 
 macro_rules! wire_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
@@ -106,25 +106,6 @@ impl Codepage {
             Codepage::Cp858 => 19,
             Codepage::Cp1250 => 45,
             Codepage::Cp1251 => 46,
-        }
-    }
-
-    /// The JDK charset name the Java agent maps this table to.
-    pub fn jdk_name(self) -> &'static str {
-        match self {
-            Codepage::Cp437 => "IBM437",
-            Codepage::Cp850 => "IBM850",
-            Codepage::Cp852 => "IBM852",
-            Codepage::Cp857 => "IBM857",
-            Codepage::Cp858 => "IBM00858",
-            Codepage::Cp860 => "IBM860",
-            Codepage::Cp863 => "IBM863",
-            Codepage::Cp865 => "IBM865",
-            Codepage::Cp866 => "IBM866",
-            Codepage::Cp1250 => "windows-1250",
-            Codepage::Cp1251 => "windows-1251",
-            Codepage::Cp1252 => "windows-1252",
-            Codepage::Iso8859_7 => "ISO-8859-7",
         }
     }
 }

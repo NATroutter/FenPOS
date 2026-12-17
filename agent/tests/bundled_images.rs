@@ -79,8 +79,7 @@ fn refuses_a_fraction_of_the_paper() {
     );
 }
 
-/// The bundled logo must never stand in front of an operator's own asset. Java also passed a
-/// null name, which a Rust `&str` cannot be.
+/// The bundled logo must never stand in front of an operator's own asset.
 #[test]
 fn refuses_every_other_name() {
     let images = bundled::for_device(&device(32));

@@ -52,8 +52,8 @@ struct Mutable {
     /// to the job being final. Retention relies on that equivalence.
     finished_at: Option<DateTime<Utc>>,
     failure: Option<String>,
-    /// Held only while it may still be written. A finished job used to keep it until its record
-    /// was evicted, which let a server choose how much memory a day's printing occupied.
+    /// Held only while it may still be written. Kept until the record is evicted, it would let a
+    /// server choose how much memory a day's printing occupied.
     payload: Option<Arc<[u8]>>,
 }
 

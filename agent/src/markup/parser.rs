@@ -826,7 +826,7 @@ impl<'a> Parser<'a> {
     /// do with the payload and would otherwise become leading whitespace in a QR code or the name
     /// of an image.
     fn close_block(&mut self, finished: OpenBlock) -> Result<(), MarkupError> {
-        let content = java_strip(&finished.content).to_string();
+        let content = strip_padding(&finished.content).to_string();
         let tag = finished.tag;
         let column = finished.column;
 
@@ -1119,9 +1119,10 @@ fn is_font_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// Trims what Java's `String.strip` trims, which is not quite what `str::trim` does: it keeps the
-/// no-break spaces and next-line character and drops the four information separators.
-fn java_strip(text: &str) -> &str {
+/// Trims a block's padding from both ends: whitespace other than the no-break spaces and the
+/// next-line character, and the four information separators. `str::trim` differs on both counts,
+/// so it would change the payload of a block that starts or ends with one of them.
+fn strip_padding(text: &str) -> &str {
     text.trim_matches(|c: char| {
         let separator = ('\u{1c}'..='\u{1f}').contains(&c);
         let kept = matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}');

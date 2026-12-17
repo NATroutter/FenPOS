@@ -8,7 +8,7 @@
 //! paper width, so these are the bits the server would have synced for the same picture, and a
 //! lookup matches a width exactly or finds nothing. Never the nearest width, never a scaled one.
 //!
-//! The file format is text, kept identical to the Java agent's resources:
+//! The file format is text, the same `.raster` files the server's tests pin:
 //!
 //! ```text
 //! FPR1
@@ -113,7 +113,8 @@ fn parse_size(value: &str) -> Result<u32, String> {
         .map_err(|_| format!("states a size that is not a number: {value}"))
 }
 
-/// Decodes standard base64, padding optional, as Java's basic decoder does.
+/// Decodes standard base64, padding optional. A malformed body is refused rather than decoded in
+/// part.
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let body = text.trim_end_matches('=');
     let padding = text.len() - body.len();

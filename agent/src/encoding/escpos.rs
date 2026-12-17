@@ -1,9 +1,9 @@
 //! Turns wrapped lines into the ESC/POS byte stream a receipt printer consumes.
 //!
-//! The output is byte for byte what the Java agent produced through escpos-coffee, quirks
-//! included, so a printer cannot tell which agent drove it. The one place it departs is a
-//! length field the library would have wrapped silently: there it refuses the job, because a
-//! wrapped length leaves the printer reading the rest of the job as symbol data.
+//! The output is pinned byte for byte by the golden fixtures, quirks included, so printers in the
+//! field keep receiving exactly the bytes they were set up against. A length field that does not
+//! fit its bytes refuses the job instead of wrapping, because a wrapped length leaves the printer
+//! reading the rest of the job as symbol data.
 
 use std::fmt;
 
@@ -43,8 +43,8 @@ impl SymbolEncodingError {
         }
     }
 
-    /// Labels an encoder's refusal with what was being encoded, the way the Java renderer
-    /// wrapped the library's exceptions.
+    /// Labels an encoder's refusal with what was being encoded, so the operator learns which
+    /// part of the job the printer cannot take.
     fn refused(what: &str, reason: &str) -> Self {
         SymbolEncodingError::new(format!("this printer cannot encode that {what}: {reason}"))
     }
@@ -156,7 +156,7 @@ impl Renderer {
             Directive::Rule(character) => {
                 let rule = character.repeat(self.columns as usize);
                 self.styled(SpanStyle::PLAIN, align, &rule);
-                // A bare LF whatever the device's linefeed policy, as the Java renderer wrote.
+                // A bare LF whatever the device's linefeed policy.
                 self.out.push(LF);
             }
             // Each symbol and the raster write their own justification and leave the printer
@@ -193,7 +193,7 @@ impl Renderer {
         Ok(())
     }
 
-    /// QR model 1, error correction M, as escpos-coffee's defaults sent it.
+    /// QR model 1, error correction M.
     fn qr(&mut self, content: &str, size: u8, align: Align) -> Result<(), SymbolEncodingError> {
         const WHAT: &str = "QR code";
         if !(1..=16).contains(&size) {
@@ -294,12 +294,12 @@ impl Renderer {
                 &format!("{} barcode", system.wire()),
                 &format!(
                     "data must match with \"{}\"",
-                    barcode::library_pattern(system)
+                    barcode::published_pattern(system)
                 ),
             ));
         }
 
-        let bytes = library_bytes(&data);
+        let bytes = symbol_bytes(&data);
         self.out.extend_from_slice(&[
             GS,
             0x68,
@@ -332,8 +332,8 @@ impl Renderer {
 
     /// `GS v 0` in normal density with the dots as they arrived, except for padding.
     ///
-    /// escpos-coffee rebuilt the raster dot by dot across the image's width, so a bit set in
-    /// a row's padding never reached the printer. Clearing it here keeps the bytes equal.
+    /// A bit set in a row's padding lies past the image's width, so it is cleared rather than
+    /// sent as a stray dot at the edge of the image.
     fn image(&mut self, image: &Image, align: Align) {
         let width = image.width_dots() as usize;
         let stride = width.div_ceil(8);
@@ -359,7 +359,7 @@ impl Renderer {
 }
 
 /// The 20-byte style preamble: font, emphasis, size, underline, justification, default line
-/// spacing and reverse printing, in the order escpos-coffee sent them.
+/// spacing and reverse printing, in the order the golden fixtures pin.
 fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
     let font = match style.font() {
         Font::A => 0x30,
@@ -398,11 +398,11 @@ fn justification(align: Align) -> u8 {
     }
 }
 
-/// The bytes escpos-coffee wrote for symbol data: the declared count is the UTF-16 length,
-/// and that many bytes of the UTF-8 encoding follow. For ASCII the two agree. For anything
-/// else the data arrives cut short, which is reproduced rather than corrected so the paper
-/// matches what the Java agent printed.
-fn library_bytes(data: &str) -> &[u8] {
+/// The bytes sent for symbol data: the declared count is the UTF-16 length, and that many bytes
+/// of the UTF-8 encoding follow. For ASCII the two agree. For anything else the data arrives cut
+/// short. The golden fixtures pin that, so a symbol reaches every printer in the field as the
+/// same bytes.
+fn symbol_bytes(data: &str) -> &[u8] {
     &data.as_bytes()[..utf16::len(data)]
 }
 
@@ -418,7 +418,7 @@ fn stored_symbol_data<'a>(content: &'a str, what: &str) -> Result<&'a [u8], Symb
             ),
         ));
     }
-    Ok(library_bytes(content))
+    Ok(symbol_bytes(content))
 }
 
 /// The data a barcode command carries, which for Code 128 is never the content verbatim.

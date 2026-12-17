@@ -1280,9 +1280,8 @@ fn refuses_an_identifier_outside_its_length_bound() {
 
 #[test]
 fn refuses_an_identifier_that_could_forge_a_log_line() {
-    // Every log line that names a job interpolates this value. A newline in it produces an
-    // entry that reads exactly like a real one, and a brace drives the colour substitution the
-    // logger applies on the way to a terminal. Names have always been slugs for that reason,
+    // Every log line that names a job interpolates this value. A newline or an escape sequence in
+    // it produces an entry that reads exactly like a real one. Names are slugs for that reason,
     // and identifiers get the same treatment.
     let frame = r#"{"type":"job.cancel","jobId":"a\u001b[31m {RED}\nb"}"#;
 

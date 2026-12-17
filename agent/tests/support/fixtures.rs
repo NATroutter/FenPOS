@@ -85,7 +85,7 @@ pub fn codepage(name: &str) -> Codepage {
     Codepage::parse_wire(name).unwrap_or_else(|| panic!("unknown codepage {name}"))
 }
 
-/// The serial settings the Java unit tests give every device.
+/// The serial settings the unit tests give every device.
 pub fn unit_serial() -> SerialSettings {
     SerialSettings {
         port: "COM3".to_string(),

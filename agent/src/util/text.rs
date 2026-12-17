@@ -1,9 +1,9 @@
 use std::fmt::Write;
 
-/// Renders text this agent did not choose so it cannot forge a log line or a colour token.
+/// Renders text this agent did not choose so it cannot forge a log line.
 ///
-/// Control characters and `{` become `\uXXXX`. Removing the brace is what makes a colour
-/// token impossible, doubling it would still leave the token for a substring replace.
+/// Control characters become `\uXXXX`, so a newline or an escape sequence cannot start what
+/// reads as a new entry or recolour the terminal. `{` is escaped the same way.
 pub fn safe(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {

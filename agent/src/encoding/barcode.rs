@@ -1,12 +1,12 @@
 //! What each linear symbology accepts, and the `GS k` function that prints it.
 //!
-//! The patterns are those escpos-coffee checked content against. Each symbology keeps two
-//! forms: the library's own pattern text, because the refusal quotes it and the message has
-//! to read the same as before, and an equivalent written for the `regex` crate. They differ
-//! in spelling only. Java's `\d` and `\p{Upper}` are ASCII-only, where the `regex` crate's
-//! `\d` and `\p{Lu}` take in all of Unicode, so the Rust forms spell out `[0-9]` and `[A-Z]`.
-//! `String.matches` demands the whole input, so every Rust form is anchored at both ends and
-//! uses `$` without the multi-line flag, which never matches before a trailing newline.
+//! Each symbology keeps two forms of its pattern: the published text, which the refusal quotes
+//! and which the server and operators already know, and the form the `regex` crate checks
+//! content against. They differ in spelling only. In the published text `\d` and `\p{Upper}`
+//! mean ASCII digits and capitals, where the `regex` crate's `\d` and `\p{Lu}` take in all of
+//! Unicode, so the checked forms spell out `[0-9]` and `[A-Z]`. A pattern must match the whole
+//! input, so every checked form is anchored at both ends and uses `$` without the multi-line
+//! flag, which never matches before a trailing newline.
 
 use std::sync::LazyLock;
 
@@ -55,8 +55,8 @@ pub fn declares_length(system: BarcodeSystem) -> bool {
     function(system) > LAST_FUNCTION_A
 }
 
-/// The pattern as escpos-coffee wrote it, for the refusal message.
-pub fn library_pattern(system: BarcodeSystem) -> &'static str {
+/// The published pattern text, for the refusal message.
+pub fn published_pattern(system: BarcodeSystem) -> &'static str {
     match system {
         BarcodeSystem::Upca => r"\d{11,12}$",
         BarcodeSystem::Upce => r"^\d{6}$|^0{1}\d{6,7}$|^0{1}\d{10,11}$",

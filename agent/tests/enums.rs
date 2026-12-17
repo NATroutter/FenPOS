@@ -53,26 +53,25 @@ fn wire_names_are_the_java_constants() {
 }
 
 #[test]
-fn escpos_tables_match_the_java_agent() {
+fn each_codepage_selects_its_escpos_table() {
     let expected = [
-        (Codepage::Cp437, 0, "IBM437"),
-        (Codepage::Cp850, 2, "IBM850"),
-        (Codepage::Cp860, 3, "IBM860"),
-        (Codepage::Cp863, 4, "IBM863"),
-        (Codepage::Cp865, 5, "IBM865"),
-        (Codepage::Cp857, 13, "IBM857"),
-        (Codepage::Iso8859_7, 15, "ISO-8859-7"),
-        (Codepage::Cp1252, 16, "windows-1252"),
-        (Codepage::Cp866, 17, "IBM866"),
-        (Codepage::Cp852, 18, "IBM852"),
-        (Codepage::Cp858, 19, "IBM00858"),
-        (Codepage::Cp1250, 45, "windows-1250"),
-        (Codepage::Cp1251, 46, "windows-1251"),
+        (Codepage::Cp437, 0),
+        (Codepage::Cp850, 2),
+        (Codepage::Cp860, 3),
+        (Codepage::Cp863, 4),
+        (Codepage::Cp865, 5),
+        (Codepage::Cp857, 13),
+        (Codepage::Iso8859_7, 15),
+        (Codepage::Cp1252, 16),
+        (Codepage::Cp866, 17),
+        (Codepage::Cp852, 18),
+        (Codepage::Cp858, 19),
+        (Codepage::Cp1250, 45),
+        (Codepage::Cp1251, 46),
     ];
     assert_eq!(expected.len(), Codepage::ALL.len());
-    for (codepage, table, jdk) in expected {
+    for (codepage, table) in expected {
         assert_eq!(table, codepage.escpos_table(), "{codepage:?}");
-        assert_eq!(jdk, codepage.jdk_name(), "{codepage:?}");
     }
 }
 

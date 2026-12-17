@@ -1,5 +1,5 @@
-//! Unicode to printer byte tables for every codepage, generated from the JDK charsets.
-//! Do not edit by hand.
+//! Unicode to printer byte tables for every codepage. The golden fixtures pin the bytes they
+//! produce, so a change here is a change to what every printer receives.
 //!
 //! Each table holds every BMP code unit outside the surrogate range that the charset can
 //! encode, with the single byte it encodes to, sorted by code unit for binary search.

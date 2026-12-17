@@ -643,9 +643,8 @@ fn is_control(unit: u16) -> bool {
 /// Reads an identifier: 1..64 characters of the alphabet every id on this protocol shares.
 ///
 /// Looser than a slug, since an identifier is never written into a path, but restricted for the
-/// same reason: every log line that names a job or a request interpolates one, a newline in it
-/// produces an entry that reads exactly like a real one, and a brace reaches the colour
-/// substitution the logger applies on its way to a terminal.
+/// same reason: every log line that names a job or a request interpolates one, and a newline in
+/// it produces an entry that reads exactly like a real one.
 fn require_id<'a>(parent: &'a Fields, field: &str) -> Result<&'a str> {
     let value = require_bounded(parent, field, 1, MAX_ID_CHARS)?;
     let valid = value

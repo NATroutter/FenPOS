@@ -105,8 +105,8 @@ fn rejects_missing_data() {
     assert_eq!(error("{}").code, "missing_field");
 }
 
-/// `data` used to be an array of lines. It is refused with a message pointing at the new shape
-/// rather than the generic "must be a string".
+/// An array of lines is an older shape of `data`. It is refused with a message pointing at the
+/// current shape rather than the generic "must be a string".
 #[test]
 fn rejects_the_deprecated_array_shape() {
     let thrown = error("{\"data\": [\"one line\"]}");
@@ -291,8 +291,7 @@ fn rejects_the_removed_wrap_field_even_without_data() {
     assert_eq!(error("{\"wrap\":false}").code, "unknown_field");
 }
 
-/// Gson keeps an object's keys in document order, so the first unknown key named is the first one
-/// written, not the first alphabetically.
+/// The first unknown key named is the first one written, not the first alphabetically.
 #[test]
 fn names_the_first_unknown_field_in_document_order() {
     let failure = error("{\"zeta\":1,\"alpha\":2,\"data\":\"x\"}");
@@ -303,7 +302,7 @@ fn names_the_first_unknown_field_in_document_order() {
     );
 }
 
-/// Gson reads an empty document as JSON null, which is not an object.
+/// An empty body holds no object, so it is refused as one that is not an object.
 #[test]
 fn reads_an_empty_body_as_something_other_than_an_object() {
     for body in ["", "  \n"] {
