@@ -1,0 +1,292 @@
+//! The operating system's serial ports: listing them, and opening one with every setting applied.
+//!
+//! The handler and the connection manager reach ports only through [`PortProvider`], so their
+//! behavior can be tested against a scripted provider with no hardware attached.
+
+use std::fmt;
+use std::io;
+
+use crate::device::settings::SerialSettings;
+use crate::enums::Parity;
+
+/// One serial port as the system reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortInfo {
+    /// The short name: `ttyUSB0` on Linux (never `/dev/ttyUSB0`), `COM3` on Windows. Device
+    /// configs hold this form because the panel's port picker is filled from a scan.
+    pub name: String,
+    pub description: String,
+    /// USB vendor id, 0 for a port that is not USB.
+    pub vendor_id: i32,
+    /// USB product id, 0 for a port that is not USB.
+    pub product_id: i32,
+    pub serial_number: Option<String>,
+}
+
+/// An open port, reduced to what printing needs.
+pub trait RawPort {
+    /// Writes some of `buf`, returning how much was accepted.
+    ///
+    /// A write that hits the port's timeout either returns a short count or fails with
+    /// [`io::ErrorKind::TimedOut`]. Any other error means the device is gone.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize>;
+}
+
+/// Why a listed port could not be opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// The port disappeared between listing and opening.
+    NotFound,
+    /// The port exists but could not be opened, usually because another process holds it. The
+    /// text is the system's reason, for diagnosis.
+    Busy(String),
+    /// The port opened but cannot carry a configured setting, so it was closed again. The text
+    /// names the setting and is shown to the operator. Retrying cannot help.
+    Unsupported(String),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OpenError::NotFound => f.write_str("the port no longer exists"),
+            OpenError::Busy(reason) | OpenError::Unsupported(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// Lists and opens serial ports.
+pub trait PortProvider: Send + Sync {
+    /// Every serial port the system reports right now.
+    fn list(&self) -> Vec<PortInfo>;
+
+    /// Opens the listed port `name` with every setting in `settings` applied.
+    ///
+    /// `name` is always a [`PortInfo::name`] from [`PortProvider::list`], never a configured
+    /// string, so a config cannot steer the open at an arbitrary path.
+    fn open(
+        &self,
+        name: &str,
+        settings: &SerialSettings,
+    ) -> Result<Box<dyn RawPort + Send>, OpenError>;
+}
+
+/// Whether a configured port names the listed port `listed`.
+///
+/// Configs hold the short name, as a scan reports it. The full `/dev/<name>` form names the same
+/// device node, so it is accepted too. That does not widen the check: the port must still be in
+/// the list, and the listed name is what gets opened. Names compare case for case, exactly as the
+/// system reports them. udev alias paths such as `/dev/thermal-kitchen` are not matched.
+pub fn port_matches(configured: &str, listed: &str) -> bool {
+    if listed.is_empty() {
+        return false;
+    }
+    configured == listed || configured.strip_prefix("/dev/") == Some(listed)
+}
+
+/// The real serial ports of this machine.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemPorts;
+
+impl SystemPorts {
+    pub fn new() -> SystemPorts {
+        SystemPorts
+    }
+}
+
+impl PortProvider for SystemPorts {
+    fn list(&self) -> Vec<PortInfo> {
+        list_system_ports()
+    }
+
+    fn open(
+        &self,
+        name: &str,
+        settings: &SerialSettings,
+    ) -> Result<Box<dyn RawPort + Send>, OpenError> {
+        let data_bits = match settings.data_bits {
+            5 => serialport::DataBits::Five,
+            6 => serialport::DataBits::Six,
+            7 => serialport::DataBits::Seven,
+            8 => serialport::DataBits::Eight,
+            other => {
+                return Err(OpenError::Unsupported(format!(
+                    "{other} data bits are not supported"
+                )));
+            }
+        };
+        let stop_bits = match settings.stop_bits {
+            1 => serialport::StopBits::One,
+            2 => serialport::StopBits::Two,
+            other => {
+                return Err(OpenError::Unsupported(format!(
+                    "{other} stop bits are not supported"
+                )));
+            }
+        };
+        // The crate cannot express MARK, SPACE or most flow-control modes, so it opens with the
+        // nearest plain settings and the platform module then sets parity and flow control in
+        // full. A plan the platform refuses is checked first, so a port that can never carry the
+        // settings is not even opened.
+        let parity = match settings.parity {
+            Parity::Odd => serialport::Parity::Odd,
+            Parity::Even => serialport::Parity::Even,
+            Parity::None | Parity::Mark | Parity::Space => serialport::Parity::None,
+        };
+        platform::check(settings).map_err(OpenError::Unsupported)?;
+
+        let port = serialport::new(os_path(name), settings.baud_rate)
+            .data_bits(data_bits)
+            .stop_bits(stop_bits)
+            .parity(parity)
+            .flow_control(serialport::FlowControl::None)
+            .timeout(settings.write_timeout())
+            // Printers wired for DSR/DTR wait for DTR before they accept data, so it is raised
+            // whenever it is not being used for handshaking.
+            .dtr_on_open(true)
+            .open_native()
+            .map_err(open_error)?;
+
+        // Dropping the port on failure closes it again.
+        platform::apply(&port, settings).map_err(OpenError::Unsupported)?;
+        Ok(Box::new(NativePort(port)))
+    }
+}
+
+struct NativePort<P>(P);
+
+impl<P: io::Write> RawPort for NativePort<P> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+}
+
+fn open_error(error: serialport::Error) -> OpenError {
+    match error.kind() {
+        serialport::ErrorKind::Io(io::ErrorKind::NotFound) => OpenError::NotFound,
+        _ => OpenError::Busy(error.to_string()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn os_path(name: &str) -> String {
+    format!("/dev/{name}")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn os_path(name: &str) -> String {
+    name.to_string()
+}
+
+/// The last path component, which is the name a scan reports on Linux.
+fn short_name(port_name: &str) -> &str {
+    port_name.rsplit('/').next().unwrap_or(port_name)
+}
+
+fn clamp_id(id: u16) -> i32 {
+    i32::from(id)
+}
+
+/// Identity the crate itself found for a port, used when sysfs has none.
+fn crate_identity(info: &serialport::SerialPortInfo) -> (String, i32, i32, Option<String>) {
+    match &info.port_type {
+        serialport::SerialPortType::UsbPort(usb) => (
+            usb.product
+                .clone()
+                .or_else(|| usb.manufacturer.clone())
+                .unwrap_or_default(),
+            clamp_id(usb.vid),
+            clamp_id(usb.pid),
+            usb.serial_number
+                .clone()
+                .filter(|serial| !serial.trim().is_empty()),
+        ),
+        _ => (String::new(), 0, 0, None),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn list_system_ports() -> Vec<PortInfo> {
+    use std::path::Path;
+
+    // Without udev the crate scans /sys/class/tty and panics when that directory is missing, as
+    // it is in some sandboxes. A missing directory means there are no ports to report.
+    if !Path::new("/sys/class/tty").is_dir() {
+        return Vec::new();
+    }
+    let Ok(ports) = serialport::available_ports() else {
+        return Vec::new();
+    };
+    ports
+        .iter()
+        .map(|info| {
+            let name = short_name(&info.port_name).to_string();
+            match super::sysfs::usb_identity(Path::new("/sys"), &name) {
+                Some(usb) => PortInfo {
+                    name,
+                    description: usb.description,
+                    vendor_id: clamp_id(usb.vendor_id),
+                    product_id: clamp_id(usb.product_id),
+                    serial_number: usb.serial,
+                },
+                None => {
+                    let (description, vendor_id, product_id, serial_number) = crate_identity(info);
+                    PortInfo {
+                        name,
+                        description,
+                        vendor_id,
+                        product_id,
+                        serial_number,
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn list_system_ports() -> Vec<PortInfo> {
+    let Ok(ports) = serialport::available_ports() else {
+        return Vec::new();
+    };
+    ports
+        .iter()
+        .map(|info| {
+            let (description, vendor_id, product_id, serial_number) = crate_identity(info);
+            PortInfo {
+                name: short_name(&info.port_name).to_string(),
+                description,
+                vendor_id,
+                product_id,
+                serial_number,
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+use super::platform_linux as platform;
+
+#[cfg(windows)]
+use super::platform_windows as platform;
+
+/// Platforms the agent does not ship for can carry only what the crate sets itself.
+#[cfg(not(any(target_os = "linux", windows)))]
+mod platform {
+    use crate::device::settings::SerialSettings;
+    use crate::enums::{FlowControl, Parity};
+
+    pub fn check(settings: &SerialSettings) -> Result<(), String> {
+        if matches!(settings.parity, Parity::Mark | Parity::Space)
+            || settings.flow_control != FlowControl::None
+        {
+            return Err("These serial settings are not supported on this platform".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn apply<P>(_port: &P, settings: &SerialSettings) -> Result<(), String> {
+        check(settings)
+    }
+}

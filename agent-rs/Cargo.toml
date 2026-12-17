@@ -11,6 +11,13 @@ rand = { version = "0.10.5", default-features = false, features = ["sys_rng"] }
 regex = { version = "1.13.2", default-features = false, features = ["std"] }
 serde = "1"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+serialport = { version = "4", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["term"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Devices_Communication", "Win32_Foundation"] }
 
 [profile.release]
 lto = true

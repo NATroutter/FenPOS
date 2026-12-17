@@ -1,0 +1,230 @@
+//! A port provider that serves a scripted list of ports and scripted port behavior.
+//!
+//! Lets the serial handler and the connection manager be driven through every connection outcome
+//! (absent port, busy port, unsupported setting, short write, lost device, a different adapter on
+//! the same name) on any machine, with no serial hardware attached.
+
+use std::io;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
+
+use fenpos_agent::device::settings::SerialSettings;
+use fenpos_agent::enums::{FlowControl, LogLevel, Parity};
+use fenpos_agent::logging::Reporter;
+use fenpos_agent::serial::system::{OpenError, PortInfo, PortProvider, RawPort};
+
+/// How the next writes to an opened port behave.
+#[derive(Debug, Clone, Copy)]
+pub enum WriteMode {
+    /// Every byte is accepted.
+    Accept,
+    /// Bytes are accepted until this many have gone through in total, then every call times out
+    /// having accepted nothing, the way a real port reports a stalled printer.
+    Budget(usize),
+    /// Every call fails with this error kind, the way a real port reports a lost device.
+    Fail(io::ErrorKind),
+}
+
+struct State {
+    ports: Vec<PortInfo>,
+    open_failure: Option<OpenError>,
+    opened: Vec<String>,
+    list_calls: usize,
+    mode: WriteMode,
+    accepted: usize,
+    written: Vec<u8>,
+}
+
+pub struct FakePorts {
+    me: Weak<FakePorts>,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+impl FakePorts {
+    pub fn new(ports: Vec<PortInfo>) -> Arc<FakePorts> {
+        Arc::new_cyclic(|me| FakePorts {
+            me: me.clone(),
+            state: Mutex::new(State {
+                ports,
+                open_failure: None,
+                opened: Vec::new(),
+                list_calls: 0,
+                mode: WriteMode::Accept,
+                accepted: 0,
+                written: Vec::new(),
+            }),
+            changed: Condvar::new(),
+        })
+    }
+
+    /// Replaces the ports the system reports.
+    pub fn set_ports(&self, ports: Vec<PortInfo>) {
+        self.lock().ports = ports;
+    }
+
+    /// Makes every later `open` fail this way. `None` lets opens succeed again.
+    pub fn fail_open(&self, failure: Option<OpenError>) {
+        self.lock().open_failure = failure;
+    }
+
+    pub fn set_write_mode(&self, mode: WriteMode) {
+        let mut state = self.lock();
+        state.mode = mode;
+        state.accepted = 0;
+    }
+
+    /// Every name `open` was called with, in order, including opens that failed.
+    pub fn opened(&self) -> Vec<String> {
+        self.lock().opened.clone()
+    }
+
+    pub fn open_count(&self) -> usize {
+        self.lock().opened.len()
+    }
+
+    pub fn list_calls(&self) -> usize {
+        self.lock().list_calls
+    }
+
+    /// Every byte accepted by any port this provider opened.
+    pub fn written(&self) -> Vec<u8> {
+        self.lock().written.clone()
+    }
+
+    /// Blocks until `list` has been called at least `count` times in total.
+    pub fn await_list_calls(&self, count: usize, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        while state.list_calls < count {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl PortProvider for FakePorts {
+    fn list(&self) -> Vec<PortInfo> {
+        let mut state = self.lock();
+        state.list_calls += 1;
+        self.changed.notify_all();
+        state.ports.clone()
+    }
+
+    fn open(
+        &self,
+        name: &str,
+        _settings: &SerialSettings,
+    ) -> Result<Box<dyn RawPort + Send>, OpenError> {
+        let mut state = self.lock();
+        state.opened.push(name.to_string());
+        if let Some(failure) = state.open_failure.clone() {
+            return Err(failure);
+        }
+        Ok(Box::new(FakeRawPort {
+            ports: self.me.clone(),
+        }))
+    }
+}
+
+struct FakeRawPort {
+    ports: Weak<FakePorts>,
+}
+
+impl RawPort for FakeRawPort {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some(ports) = self.ports.upgrade() else {
+            return Err(io::Error::other("provider dropped"));
+        };
+        let mut state = ports.lock();
+        let accepted = match state.mode {
+            WriteMode::Accept => buf.len(),
+            WriteMode::Budget(total) => {
+                let left = total.saturating_sub(state.accepted);
+                if left == 0 {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"));
+                }
+                left.min(buf.len())
+            }
+            WriteMode::Fail(kind) => return Err(io::Error::new(kind, "fake device failure")),
+        };
+        state.accepted += accepted;
+        state.written.extend_from_slice(&buf[..accepted]);
+        Ok(accepted)
+    }
+}
+
+/// A USB adapter as the system lists it.
+pub fn usb_port(name: &str, serial: Option<&str>) -> PortInfo {
+    PortInfo {
+        name: name.to_string(),
+        description: "FT232R USB UART".to_string(),
+        vendor_id: 0x0403,
+        product_id: 0x6001,
+        serial_number: serial.map(str::to_string),
+    }
+}
+
+/// Settings for a device on `port` that connects by hand and never retries.
+pub fn serial_settings(port: &str) -> SerialSettings {
+    SerialSettings {
+        port: port.to_string(),
+        baud_rate: 9600,
+        data_bits: 8,
+        stop_bits: 1,
+        parity: Parity::None,
+        flow_control: FlowControl::None,
+        auto_connect: false,
+        auto_reconnect: false,
+        reconnect_delay_seconds: 1,
+        write_timeout_ms: 1000,
+    }
+}
+
+/// One line the reporter received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reported {
+    pub level: LogLevel,
+    pub device: Option<String>,
+    pub message: String,
+}
+
+/// A reporter that records every line, and the record it writes to.
+pub fn recording_reporter() -> (Reporter, Arc<Mutex<Vec<Reported>>>) {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&lines);
+    let reporter: Reporter = Arc::new(move |level, device, message| {
+        sink.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Reported {
+                level,
+                device: device.map(str::to_string),
+                message: message.to_string(),
+            });
+    });
+    (reporter, lines)
+}
+
+/// Polls `done` until it holds or the timeout elapses.
+pub fn eventually(timeout: Duration, done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    done()
+}
