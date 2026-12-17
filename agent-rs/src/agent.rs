@@ -405,11 +405,13 @@ impl Agent {
     /// Stops the agent in dependency order. Only the first call does the work. Later calls wait
     /// for it to finish.
     ///
-    /// Queues settle what is outstanding first, while the link is still up, so the last job
-    /// updates still have a socket to go out on. Queued work is cancelled and anything mid-write
-    /// is failed, and the server has no other source for either: it would otherwise hold both as
-    /// queued for good. Then the link goes down, then the serial ports are released, and the log
-    /// is flushed last so the final lines reach the disk.
+    /// Queues settle what is outstanding first, while the link is still up. Queued work is
+    /// cancelled, and a job mid-write gets the shutdown grace to finish before it is failed. The
+    /// server has no other source for these outcomes. Then the link stops, and every job update
+    /// it accepted before that goes out ahead of its close frame, within the link's close timeout.
+    /// An update the link refused because it was already down is settled by the server on the
+    /// next handshake. Then the serial ports are released, and the log is flushed last so the final
+    /// lines reach the disk.
     ///
     /// The work runs as a task of its own, so it finishes even if the caller stops waiting.
     pub async fn shutdown(self: &Arc<Self>) {

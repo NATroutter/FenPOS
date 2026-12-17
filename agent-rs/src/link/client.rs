@@ -308,6 +308,11 @@ impl LinkClient {
     /// Stops connecting and closes the socket, if there is one, sending `reason` in the close
     /// frame for the server's log.
     ///
+    /// Every frame [`send`](FrameSender::send) accepted before this call is written, in the order
+    /// it was accepted, before the close frame. Sending those frames and the close frame share one
+    /// close timeout, so a server that stopped reading cannot hold the socket open, and what has
+    /// not gone out by then is dropped. From this call on, `send` refuses frames.
+    ///
     /// The client stays usable: [`start`](Self::start) after this connects again, which is what
     /// lets an unpair followed by a pair work in one session.
     pub fn stop(&self, reason: &str) {
@@ -323,7 +328,11 @@ impl LinkClient {
         inner.outbound = None;
     }
 
-    /// Stops for good and waits, briefly, for the link's tasks to finish their close handshake.
+    /// Stops for good, as [`stop`](Self::stop) does, and waits for the link's tasks to finish.
+    ///
+    /// Frames accepted before the call are written ahead of the close frame within the close
+    /// timeout, as for `stop`. The wait is bounded a little past that timeout, after which the
+    /// tasks are abandoned.
     pub async fn shutdown(&self) {
         self.stop(SHUTDOWN_REASON);
         let task = self.lock().task.take();
@@ -701,13 +710,13 @@ impl FrameSender for LinkClient {
     /// the building.
     fn send(&self, frame: AgentFrame) -> bool {
         let kind = frame.type_name();
-        let outbound = self.lock().outbound.clone();
-        let Some(outbound) = outbound else {
+        // Checked before the frame is serialised, so a down link costs nothing more than the line.
+        if self.lock().outbound.is_none() {
             logging::warn(&format!(
                 "Dropped {kind}: the link is down. The server settles this on the next handshake."
             ));
             return false;
-        };
+        }
 
         let json = codec::write(&fit(frame));
         if json.len() > MAX_OUTBOUND_FRAME_BYTES {
@@ -718,7 +727,16 @@ impl FrameSender for LinkClient {
             return false;
         }
 
-        match outbound.try_send(Message::text(json)) {
+        // Queued under the lock `stop` takes, so a frame is either in the queue before a stop
+        // begins, and goes out ahead of the close frame, or refused because the queue is gone.
+        let queued = {
+            let inner = self.lock();
+            match &inner.outbound {
+                Some(outbound) => outbound.try_send(Message::text(json)),
+                None => Err(TrySendError::Closed(Message::text(String::new()))),
+            }
+        };
+        match queued {
             Ok(()) => {
                 logging::debug(&format!("Sent {kind}"));
                 true
@@ -854,6 +872,11 @@ async fn connect(
 }
 
 /// Writes queued frames to one socket, and the close frame when the link stops.
+///
+/// On a stop, every frame already queued goes out first, in order, then the close frame, all
+/// within one close timeout. The last job updates of a shutdown are queued moments before the stop,
+/// and a server that never receives them settles those jobs as lost, which shows a receipt that
+/// printed as failed.
 async fn write(
     mut sink: Writer,
     mut queue: mpsc::Receiver<Message>,
@@ -865,7 +888,18 @@ async fn write(
             biased;
             _ = stop.changed() => {
                 let reason = stop.borrow().clone().unwrap_or_default();
-                send_close(&mut sink, close_frame(&reason)).await;
+                // `send` queues under the lock `stop` takes, so nothing joins the queue once the
+                // stop is visible here, and emptying it with `try_recv` sends exactly what was
+                // accepted.
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+                    while let Ok(message) = queue.try_recv() {
+                        if sink.send(message).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = sink.send(Message::Close(Some(close_frame(&reason)))).await;
+                })
+                .await;
                 return;
             }
             requested = &mut close => {

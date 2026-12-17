@@ -672,6 +672,89 @@ async fn shutdown_closes_with_the_shutdown_reason_and_returns_promptly() {
     assert_eq!(client.state(), LinkState::Stopped);
 }
 
+fn log_line(message: String) -> AgentFrame {
+    AgentFrame::Log(LogLine {
+        level: LogLevel::Info,
+        message,
+        device: None,
+        at: "2026-09-03T10:00:00.000Z".to_string(),
+    })
+}
+
+/// Every frame the link accepted before it was stopped goes out, in order, ahead of the close.
+/// The last job updates of a shutdown are queued exactly this way, moments before the link stops,
+/// and a server that never sees them settles those jobs as lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_sends_every_frame_it_accepted_before_the_close() {
+    let _gate = exclusive().await;
+    let server = FakeLinkServer::start().await;
+    let (_dir, store) = paired_store("stop-drain", &server.uri(), "token");
+    let (frames, _rx) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    client.start();
+    await_frame(&server).await;
+
+    let expected: Vec<String> = (0..20).map(|i| format!("queued {i}")).collect();
+    for message in &expected {
+        assert!(client.send(log_line(message.clone())), "refused {message}");
+    }
+    client.stop("done");
+    assert!(!client.send(log_line("after stop".to_string())));
+
+    let close = server.await_close(PATIENCE).await.expect("no close frame");
+    assert_eq!(close.reason, "done");
+    let delivered: Vec<String> = server
+        .received()
+        .iter()
+        .filter_map(|text| {
+            let frame: serde_json::Value = serde_json::from_str(text).ok()?;
+            (frame["type"] == "log")
+                .then(|| frame["message"].as_str().unwrap_or_default().to_string())
+        })
+        .collect();
+    assert_eq!(delivered, expected);
+    client.shutdown().await;
+}
+
+/// A server that stopped reading cannot hold shutdown open: sending what is queued and the close
+/// frame share one close timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_finishes_when_the_server_stops_reading() {
+    let _gate = exclusive().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let deaf = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        // The upgrade is answered, then the socket is held and never read again.
+        let _socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let (_dir, store) = paired_store("deaf", &format!("http://127.0.0.1:{port}"), "token");
+    let (frames, _rx) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    client.start();
+    await_state(&client, LinkState::Connected).await;
+
+    // Far more than the socket buffers hold, so the writer is stuck in a send when stop arrives.
+    let big = "x".repeat(200 * 1024);
+    for _ in 0..64 {
+        let _ = client.send(log_line(big.clone()));
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let started = Instant::now();
+    tokio::time::timeout(Duration::from_secs(10), client.shutdown())
+        .await
+        .expect("shutdown hung on a server that stopped reading");
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "shutdown took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(client.state(), LinkState::Stopped);
+    deaf.abort();
+}
+
 /// With nothing paired there is nothing to connect to, and the state says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stays_unpaired_when_started_without_an_identity() {

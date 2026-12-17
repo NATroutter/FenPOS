@@ -22,7 +22,7 @@ use fenpos_agent::serial::system::PortProvider;
 use serde_json::Value;
 use support::fake_link_server::{FakeLinkServer, TempDir};
 use support::fake_pair_server::FakePairServer;
-use support::fake_ports::{FakePorts, usb_port};
+use support::fake_ports::{FakePorts, WriteMode, usb_port};
 use support::fixtures;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -444,4 +444,97 @@ async fn a_welcome_in_another_protocol_stops_the_link() {
     timeout(Duration::from_secs(2), setup.agent.shutdown())
         .await
         .expect("shutdown finished within two seconds");
+}
+
+/// The job updates a shutdown produces reach the server before the link closes. Queued jobs are
+/// cancelled and the one being written finishes, and the server has no other source for either:
+/// without them it would settle all three as lost on the next handshake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_reports_cancelled_and_finished_jobs_before_closing() {
+    let _one_at_a_time = SERIAL.lock().await;
+    reset_capture();
+    let case = fixtures::load("ir_render.json")
+        .into_iter()
+        .find(|case| case["name"] == CASE)
+        .expect("the ir_render case is in the corpus");
+    let frame = case["frame"].as_str().unwrap().to_string();
+    let dispatch = |job: &str| frame.replace(r#""jobId":"j1""#, &format!(r#""jobId":"{job}""#));
+
+    let setup = paired("agent-drain").await;
+    setup.link.send(WELCOME);
+    setup.link.send(KITCHEN_SYNC);
+    // Holds the first job mid-write, so the other two wait in the queue.
+    setup
+        .ports
+        .set_write_mode(WriteMode::Stall(Duration::from_millis(800)));
+    setup.link.send(dispatch("j1"));
+    setup.link.send(dispatch("j2"));
+    setup.link.send(dispatch("j3"));
+
+    let accepted = read_until(&setup.link, Duration::from_secs(10), |frame| {
+        frame["type"] == "log"
+            && frame["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Accepted job j3"))
+    })
+    .await;
+    assert!(
+        accepted.iter().any(|frame| frame["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Accepted job j3"))),
+        "the jobs were not all accepted: {accepted:#?}"
+    );
+    let ports = setup.ports.clone();
+    assert!(
+        tokio::task::spawn_blocking(move || ports.await_writes_started(1, Duration::from_secs(5)))
+            .await
+            .unwrap(),
+        "the first job never started printing"
+    );
+
+    // Paused while the first job is still being written, so once it finishes the other two stay
+    // queued and shutdown cancels them at once. Their updates are queued moments before the link
+    // stops, which is the case that matters.
+    setup
+        .link
+        .send(r#"{"type":"device.pause","requestId":"r1","device":"kitchen"}"#);
+    let settled = read_until(&setup.link, Duration::from_secs(10), |frame| {
+        frame["type"] == "job.update" && frame["jobId"] == "j1" && frame["status"] == "COMPLETED"
+    })
+    .await;
+    assert!(
+        settled.iter().any(|frame| frame["type"] == "command.result"
+            && frame["requestId"] == "r1"
+            && frame["ok"] == true),
+        "the pause was not acknowledged: {settled:#?}"
+    );
+    assert_eq!(
+        job_statuses(&settled, "j1").last().map(String::as_str),
+        Some("COMPLETED")
+    );
+    assert!(job_statuses(&settled, "j2").is_empty() && job_statuses(&settled, "j3").is_empty());
+
+    timeout(Duration::from_secs(5), setup.agent.shutdown())
+        .await
+        .expect("shutdown finished in time");
+
+    let close = setup
+        .link
+        .await_close(Duration::from_secs(5))
+        .await
+        .expect("the agent did not close the link");
+    assert_eq!(close.reason, "agent shutting down");
+    let frames: Vec<Value> = setup
+        .link
+        .received()
+        .iter()
+        .map(|text| serde_json::from_str(text).unwrap())
+        .collect();
+    assert_eq!(
+        job_statuses(&frames, "j1"),
+        ["PRINTING", "COMPLETED"],
+        "{frames:#?}"
+    );
+    assert_eq!(job_statuses(&frames, "j2"), ["CANCELLED"], "{frames:#?}");
+    assert_eq!(job_statuses(&frames, "j3"), ["CANCELLED"], "{frames:#?}");
 }
