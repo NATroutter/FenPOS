@@ -5,6 +5,7 @@ pub mod enums;
 pub mod link;
 pub mod logging;
 pub mod markup;
+pub mod net;
 pub mod pair;
 pub mod print;
 pub mod serial;

@@ -5,6 +5,7 @@
 pub mod agent_info;
 pub mod agent_log;
 pub mod backoff;
+pub mod client;
 pub mod codec;
 pub mod frames;
 mod instant;

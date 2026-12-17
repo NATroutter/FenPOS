@@ -14,6 +14,7 @@
 
 use crate::link::agent_info::AgentInfo;
 use crate::link::frames::PROTOCOL_VERSION;
+use crate::net::tls::UNTRUSTED_HINT;
 use crate::pair::PairingError;
 use crate::util::server_url::is_loopback_url;
 use crate::util::text::{is_blank, safe, strip, trim_controls};
@@ -46,8 +47,6 @@ const MAX_TOKEN_CHARS: usize = 128;
 
 /// Longest error body quoted back into a failure message.
 const BODY_EXCERPT: usize = 200;
-
-const TLS_HINT: &str = " (the server's certificate was not trusted; if it is self-signed, add it to this machine's system trust store)";
 
 /// What the server hands back when a pairing code is redeemed.
 #[derive(Clone, PartialEq, Eq)]
@@ -83,22 +82,25 @@ impl Default for PairingClient {
 
 impl PairingClient {
     pub fn new() -> PairingClient {
-        let http = reqwest::Client::builder()
-            .use_rustls_tls()
-            // HTTP/1.1 outright. A request asking to upgrade to HTTP/2 over plain http is handed
-            // to the server's upgrade listener instead of its request handler, so the pairing POST
-            // would never reach the route.
-            .http1_only()
-            // A redirect on this request could move the credential exchange to a host the
-            // operator never named.
-            .redirect(reqwest::redirect::Policy::none())
-            // A proxy taken from the environment would carry a loopback pairing across the network
-            // in cleartext, which is the one thing the loopback exception relies on not happening.
-            .no_proxy()
-            .connect_timeout(TIMEOUT)
-            .timeout(TIMEOUT)
-            .build()
-            .map_err(|e| describe(&e));
+        let http = crate::net::tls::client_config().and_then(|tls| {
+            reqwest::Client::builder()
+                .use_preconfigured_tls(tls)
+                // HTTP/1.1 outright. A request asking to upgrade to HTTP/2 over plain http is
+                // handed to the server's upgrade listener instead of its request handler, so the
+                // pairing POST would never reach the route.
+                .http1_only()
+                // A redirect on this request could move the credential exchange to a host the
+                // operator never named.
+                .redirect(reqwest::redirect::Policy::none())
+                // A proxy taken from the environment would carry a loopback pairing across the
+                // network in cleartext, which is the one thing the loopback exception relies on
+                // not happening.
+                .no_proxy()
+                .connect_timeout(TIMEOUT)
+                .timeout(TIMEOUT)
+                .build()
+                .map_err(|e| describe(&e))
+        });
         PairingClient { http }
     }
 
@@ -448,7 +450,7 @@ fn describe(err: &reqwest::Error) -> String {
         .iter()
         .find_map(|cause| cause.downcast_ref::<rustls::Error>())
     {
-        return format!("{tls}{TLS_HINT}");
+        return format!("{tls}{UNTRUSTED_HINT}");
     }
     if chain.iter().any(|cause| cause.to_string() == "dns error") {
         return "the host name could not be resolved".to_string();
