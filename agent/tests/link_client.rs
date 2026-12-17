@@ -402,6 +402,37 @@ async fn nothing_reaches_the_server_ahead_of_the_hello() {
     client.shutdown().await;
 }
 
+/// Whether the bytes of client to server websocket frames in `bytes` include a complete close
+/// frame. Client frames are always masked.
+fn holds_close_frame(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at + 2 <= bytes.len() {
+        let opcode = bytes[at] & 0x0f;
+        let (header, length) = match bytes[at + 1] & 0x7f {
+            126 if at + 4 <= bytes.len() => (
+                4,
+                usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]])),
+            ),
+            126 => return false,
+            127 if at + 10 <= bytes.len() => (
+                10,
+                u64::from_be_bytes(bytes[at + 2..at + 10].try_into().unwrap()) as usize,
+            ),
+            127 => return false,
+            short => (2, usize::from(short)),
+        };
+        let end = at + header + 4 + length;
+        if end > bytes.len() {
+            return false;
+        }
+        if opcode == 0x8 {
+            return true;
+        }
+        at = end;
+    }
+    false
+}
+
 /// The server has forgotten the credential whether or not a stop arrives while the agent is
 /// finishing the close, so a stop racing a 4003 must not lose the unpair.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -425,9 +456,18 @@ async fn an_unpair_close_is_still_reported_when_a_stop_races_it() {
             })))
             .await
             .unwrap();
+        // The websocket layer is never read, so the agent spends its whole close timeout finishing
+        // the close. The raw stream is read instead, to see the agent answer the close frame. That
+        // answer is only sent once the agent has read the 4003.
+        let stream = socket.get_mut();
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !holds_close_frame(&seen) {
+            let n = stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "the agent closed without answering the close");
+            seen.extend_from_slice(&chunk[..n]);
+        }
         let _ = closed_tx.send(());
-        // The socket is held open and never read, so the agent spends its whole close timeout
-        // finishing the close.
         std::future::pending::<()>().await;
     });
     let (_dir, store) = paired_store("unpair-race", &format!("http://127.0.0.1:{port}"), "token");
@@ -441,9 +481,8 @@ async fn an_unpair_close_is_still_reported_when_a_stop_races_it() {
     client.start();
     tokio::time::timeout(PATIENCE, closed)
         .await
-        .expect("the server never closed")
+        .expect("the agent never answered the close")
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
 
     client.stop("operator stop");
 

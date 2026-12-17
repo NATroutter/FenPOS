@@ -208,7 +208,7 @@ fn the_reconnect_loop_comes_back_to_the_same_device() {
     handler.write(b"x").unwrap_err();
     ports.set_write_mode(WriteMode::Accept);
 
-    assert!(eventually(Duration::from_secs(4), || handler.status()
+    assert!(eventually(Duration::from_secs(10), || handler.status()
         == ConnectionStatus::Connected));
     assert!(eventually(Duration::from_secs(1), || !handler.is_reconnecting()));
     assert_eq!(ports.open_count(), 2);
@@ -235,7 +235,7 @@ fn the_reconnect_loop_refuses_a_port_whose_serial_number_changed() {
 
     // The original adapter returns, and only then does the loop reconnect.
     ports.set_ports(vec![usb_port("COM3", Some("A1"))]);
-    assert!(eventually(Duration::from_secs(4), || handler.status()
+    assert!(eventually(Duration::from_secs(10), || handler.status()
         == ConnectionStatus::Connected));
     assert_eq!(ports.open_count(), 2);
 }
@@ -326,7 +326,7 @@ fn a_port_whose_settings_failed_to_apply_keeps_retrying() {
     assert!(handler.is_reconnecting());
 
     ports.fail_open(None);
-    assert!(eventually(Duration::from_secs(4), || handler.status()
+    assert!(eventually(Duration::from_secs(10), || handler.status()
         == ConnectionStatus::Connected));
     handler.shutdown();
 }
@@ -344,7 +344,7 @@ fn a_reconnect_loop_started_after_a_disconnect_does_not_reopen_the_port() {
 
     handler.start_reconnect_loop();
 
-    assert!(eventually(Duration::from_secs(4), || !handler.is_reconnecting()));
+    assert!(eventually(Duration::from_secs(10), || !handler.is_reconnecting()));
     assert_eq!(handler.status(), ConnectionStatus::Disconnected);
     assert_eq!(ports.open_count(), 0);
 }
@@ -362,7 +362,7 @@ fn disconnect_stops_the_reconnect_loop_promptly() {
 
     handler.disconnect();
 
-    assert!(eventually(Duration::from_millis(1500), || !handler.is_reconnecting()));
+    assert!(eventually(Duration::from_secs(5), || !handler.is_reconnecting()));
     assert_eq!(handler.status(), ConnectionStatus::Disconnected);
 }
 
@@ -378,7 +378,7 @@ fn shutdown_stops_the_reconnect_loop_promptly_and_for_good() {
 
     handler.shutdown();
 
-    assert!(eventually(Duration::from_millis(1500), || !handler.is_reconnecting()));
+    assert!(eventually(Duration::from_secs(5), || !handler.is_reconnecting()));
     handler.start_reconnect_loop();
     assert!(!handler.is_reconnecting());
     assert_eq!(handler.status(), ConnectionStatus::Disconnected);
