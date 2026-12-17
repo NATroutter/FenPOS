@@ -1,4 +1,4 @@
-//! Byte parity with the Java compile path: every body in `compile.json` compiles to the same
+//! Compile fixtures: every body in `compile.json` compiles to the same
 //! payload and line count, or is refused with the same code and message.
 
 mod support;
@@ -11,7 +11,7 @@ use support::fixtures;
 const EXPECTED_CASES: usize = 94;
 
 #[test]
-fn compiles_every_body_as_the_java_agent_did() {
+fn compiles_every_body_to_the_recorded_payload_and_line_count() {
     let cases = fixtures::load("compile.json");
     assert_eq!(cases.len(), EXPECTED_CASES, "compile.json changed size");
 

@@ -40,7 +40,7 @@ fn parse_wire_is_exact_and_parse_loose_ignores_case() {
 }
 
 #[test]
-fn wire_names_are_the_java_constants() {
+fn wire_names_are_the_documented_constants() {
     assert_eq!("ISO8859_7", Codepage::Iso8859_7.wire());
     assert_eq!("NO_DEVICE", ConnectionStatus::NoDevice.wire());
     assert_eq!(

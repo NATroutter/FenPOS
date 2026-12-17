@@ -1,4 +1,4 @@
-//! Ports ConsoleManagerTest: the console's registry, dispatch, completion and end-of-file budget.
+//! The console's registry, dispatch, completion and end-of-file budget.
 //!
 //! Dispatch is tested directly rather than through the read loop, which needs a terminal. Parsing
 //! and routing are where the logic is, and they should not need a TTY to verify.

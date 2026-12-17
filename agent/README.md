@@ -25,7 +25,7 @@ docker load -i fenpos-agent.tar
 
 ## Run
 
-**Back up `data/` first.** The first start renames `agent.db` to `agent.db.migrated`, so the Java agent can no longer read it afterwards.
+**Back up `data/` first.** The first start renames `agent.db` to `agent.db.migrated`, so the previous agent can no longer read it afterwards.
 
 The agent runs as user 10001, so on a fresh host create the two directories and hand them to it:
 

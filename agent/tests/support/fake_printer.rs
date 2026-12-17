@@ -1,4 +1,4 @@
-//! A printer port that records what it was asked to write. Ports FakePrinterPort.
+//! A printer port that records what it was asked to write.
 //!
 //! Lets queue behaviour (ordering, capacity, pausing, failure handling) be asserted exactly, on
 //! any machine, with no serial hardware attached. Writes can also be held at the door, so a test

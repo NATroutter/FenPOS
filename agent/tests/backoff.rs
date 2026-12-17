@@ -1,7 +1,7 @@
-//! Ports BackoffTest: the reconnect delay doubles from a second to a minute, jittered either side.
+//! The reconnect delay doubles from a second to a minute, jittered either side.
 //!
-//! The Java tests assert bounds rather than values because the delay is random within a band.
-//! The rng is injectable here, so the formula is also pinned exactly at the edges of that band.
+//! The delay is random within a band, so the tests assert bounds as well as values.
+//! The rng is injectable, so the formula is also pinned exactly at the edges of that band.
 
 use std::collections::HashSet;
 use std::time::Duration;

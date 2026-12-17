@@ -1,4 +1,4 @@
-//! Ports ChunkedWriterTest, plus how io errors map onto a short write or a lost device.
+//! Chunked writing, plus how io errors map onto a short write or a lost device.
 
 use std::io;
 

@@ -1,4 +1,4 @@
-//! Ports IrRendererTest: the agent's half of the intermediate representation seam.
+//! The agent's half of the intermediate representation seam.
 //!
 //! The server compiles a job and this renders it. What is asserted here is that the wire shapes
 //! reach the printer intact, and that a job carrying something this agent cannot render is

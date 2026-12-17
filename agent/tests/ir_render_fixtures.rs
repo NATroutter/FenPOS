@@ -1,4 +1,4 @@
-//! Byte parity with the Java IR renderer for every `job.dispatch` case in `ir_render.json`.
+//! Renders every `job.dispatch` case in `ir_render.json`.
 //!
 //! Each case names a device, the rasters a `config.sync` left behind and the frame as the server
 //! would send it. The frame goes through the codec and the renderer, and the payload and printed
@@ -77,7 +77,7 @@ fn check(case: &Value) -> Option<String> {
 }
 
 #[test]
-fn renders_every_dispatched_job_as_the_java_agent_did() {
+fn renders_every_dispatched_job_to_the_recorded_bytes() {
     let cases = fixtures::load("ir_render.json");
     assert_eq!(cases.len(), EXPECTED_CASES, "ir_render.json changed size");
 

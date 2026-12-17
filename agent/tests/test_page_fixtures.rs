@@ -1,4 +1,4 @@
-//! Byte parity with the Java test page, for every codepage at every bundled paper width.
+//! The test page for every codepage at every bundled paper width, against recorded bytes.
 
 mod support;
 
@@ -10,7 +10,7 @@ use support::fixtures;
 const EXPECTED_CASES: usize = 39;
 
 #[test]
-fn prints_the_test_page_as_the_java_agent_did() {
+fn prints_the_test_page_to_the_recorded_bytes() {
     let cases = fixtures::load("test_page.json");
     assert_eq!(cases.len(), EXPECTED_CASES, "test_page.json changed size");
 

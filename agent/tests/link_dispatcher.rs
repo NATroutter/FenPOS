@@ -1,4 +1,4 @@
-//! Ports LinkDispatcherTest: what the agent does with what the server sends.
+//! What the agent does with what the server sends.
 //!
 //! The premise being tested is distrust: a dispatch is checked against this agent's own device
 //! set, a job it cannot render is refused, a repeated identifier prints nothing, and every refusal

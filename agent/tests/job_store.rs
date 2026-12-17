@@ -1,4 +1,4 @@
-//! Ports JobStoreTest, plus the job transition rules the store relies on.
+//! The job store, plus the job transition rules the store relies on.
 //!
 //! Time comes from a movable clock, so retention is asserted exactly without sleeping.
 

@@ -1,4 +1,4 @@
-//! Ports LinkClientTest, and pins what the link does around it: the endpoint rule, the unpair
+//! The link client, and what the link does around it: the endpoint rule, the unpair
 //! close, reconnecting, the upgrade headers, the outbound limits and stopping.
 //!
 //! What the link says while it cannot connect is asserted as behaviour rather than left to review,
@@ -140,7 +140,7 @@ fn parse(json: &str) -> serde_json::Value {
 }
 
 // ---------------------------------------------------------------------
-// Ported from LinkClientTest
+// Core link behaviour
 // ---------------------------------------------------------------------
 
 /// Reports failure after failure, past the point an old throttle would have gone quiet. Each line

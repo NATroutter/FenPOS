@@ -1,4 +1,4 @@
-//! Migration of a Java agent's agent.db into identity.json.
+//! Migration of an older agent's agent.db into identity.json.
 
 use chrono::{DateTime, Utc};
 use fenpos_agent::store::IdentityStore;

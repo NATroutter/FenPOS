@@ -1,4 +1,4 @@
-//! Ports PrintQueueTest, driven against a fake port so ordering, capacity, pausing and failure
+//! The print queue, driven against a fake port so ordering, capacity, pausing and failure
 //! handling are asserted without hardware.
 //!
 //! The worker is started explicitly, which lets a test stage jobs first and then release them.
@@ -268,7 +268,7 @@ fn submission_after_shutdown_is_refused() {
 }
 
 // -------------------------------------------------------------------------------------------
-// Beyond the Java suite: the thread, shutdown with a job in flight, and the queue's accessors.
+// The thread, shutdown with a job in flight, and the queue's accessors.
 // -------------------------------------------------------------------------------------------
 
 #[test]

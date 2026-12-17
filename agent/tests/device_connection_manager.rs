@@ -1,4 +1,4 @@
-//! Ports DeviceConnectionManagerTest: the serial layer follows the device set the server pushes.
+//! The serial layer follows the device set the server pushes.
 //!
 //! Most devices here have `auto_connect` off, so nothing is opened and what is pinned down is
 //! which handlers survive a snapshot, the property that decides whether a reconnect interrupts

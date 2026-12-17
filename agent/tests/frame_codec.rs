@@ -1,4 +1,4 @@
-//! Ports FrameCodecTest.java, weighted heavily toward what the codec refuses.
+//! Frame codec tests, weighted heavily toward what the codec refuses.
 //!
 //! Authenticating a connection establishes who the peer is, not that what it sends is sane.
 //! A frame that parses when it should not is how a compromised or simply buggy server reaches

@@ -1,4 +1,4 @@
-//! Ports RawWriteLimitTest: how many raw writes one device will take.
+//! How many raw writes one device will take.
 //!
 //! A raw write goes straight to the port with no queue, depth cap or ordering, so this bucket is
 //! the only thing between a server and a print head on that path.

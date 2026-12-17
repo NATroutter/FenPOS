@@ -1,4 +1,4 @@
-//! Ports `DeviceRegistryTest`: the translation from the wire's device set to the agent's, and the
+//! The translation from the wire's device set to the agent's, and the
 //! synced image set held beside it.
 
 use std::sync::Arc;

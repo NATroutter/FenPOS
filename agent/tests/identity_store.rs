@@ -1,4 +1,4 @@
-//! Ports the relevant tests of AgentStoreTest to the file backed identity store.
+//! The file backed identity store.
 
 use chrono::{DateTime, Utc};
 use fenpos_agent::store::IdentityStore;

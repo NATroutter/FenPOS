@@ -1,4 +1,4 @@
-//! Ports FakeLinkServerTest. The harness has to be trustworthy before anything is concluded from
+//! The harness has to be trustworthy before anything is concluded from
 //! it, so this proves the handshake completes and a real link client talks to it in both
 //! directions.
 

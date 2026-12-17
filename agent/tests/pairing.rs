@@ -1,4 +1,4 @@
-//! Ports PairingTest: pairing end to end over a real loopback socket and into a real identity
+//! Pairing end to end over a real loopback socket and into a real identity
 //! store, plus the hostile replies and transport failures the port has to survive.
 
 mod support;
@@ -222,7 +222,6 @@ async fn refuses_a_certificate_no_trust_store_vouches_for() {
         "{message}"
     );
     assert!(message.contains("system trust store"), "{message}");
-    assert!(!message.contains("Java"), "{message}");
 }
 
 #[tokio::test]

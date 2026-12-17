@@ -1,8 +1,8 @@
 //! Behavioural tests for the ESC/POS renderer.
 //!
-//! The first group ports the Java renderer's tests, which assert specific command runs. The
-//! second group pins whole byte streams captured from the Java renderer, so a difference
-//! anywhere in a job shows up rather than only in the commands the first group looks for.
+//! The first group asserts specific command runs. The second group pins whole recorded byte
+//! streams, so a difference anywhere in a job shows up rather than only in the commands the first
+//! group looks for.
 
 use fenpos_agent::encoding::escpos::{SymbolEncodingError, render};
 use fenpos_agent::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
@@ -110,7 +110,7 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
-/// Parses a space-separated hex dump, the form the captured Java output was recorded in.
+/// Parses a space-separated hex dump, the form the recorded output is kept in.
 fn hex(dump: &str) -> Vec<u8> {
     dump.split_whitespace()
         .map(|b| u8::from_str_radix(b, 16).unwrap())
@@ -118,7 +118,7 @@ fn hex(dump: &str) -> Vec<u8> {
 }
 
 // -------------------------------------------------------------------------
-// Ported from the Java renderer's tests
+// Command runs
 // -------------------------------------------------------------------------
 
 /// Jobs share a device, so a job that left the printer bold would corrupt the next receipt.
@@ -529,11 +529,11 @@ fn refuses_a_pdf417_whose_length_would_wrap() {
 }
 
 // -------------------------------------------------------------------------
-// Whole streams captured from the Java renderer
+// Whole recorded streams
 // -------------------------------------------------------------------------
 
 #[test]
-fn matches_java_for_plain_text() {
+fn matches_recorded_bytes_for_plain_text() {
     assert_eq!(
         render_text("hi", Codepage::Cp858, Linefeed::Lf),
         hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 68 69 0A")
@@ -541,7 +541,7 @@ fn matches_java_for_plain_text() {
 }
 
 #[test]
-fn matches_java_for_every_style_field() {
+fn matches_recorded_bytes_for_every_style_field() {
     let fancy = SpanStyle::new(true, 2, true, 2, 3, Font::B).unwrap();
     let line = text_line(
         Align::Right,
@@ -561,7 +561,7 @@ fn matches_java_for_every_style_field() {
 }
 
 #[test]
-fn matches_java_for_size_extremes_and_font_b() {
+fn matches_recorded_bytes_for_size_extremes_and_font_b() {
     let line = text_line(
         Align::Left,
         vec![
@@ -584,7 +584,7 @@ fn matches_java_for_size_extremes_and_font_b() {
 }
 
 #[test]
-fn matches_java_for_an_empty_line() {
+fn matches_recorded_bytes_for_an_empty_line() {
     assert_eq!(
         ok(&[Line::empty()], Codepage::Cp437, Linefeed::Crlf, 42),
         hex("1B 40 1B 74 00 0D 0A")
@@ -593,7 +593,7 @@ fn matches_java_for_an_empty_line() {
 
 /// The feed's own preamble is the library default, left-justified whatever the line says.
 #[test]
-fn matches_java_for_a_feed_between_centred_lines() {
+fn matches_recorded_bytes_for_a_feed_between_centred_lines() {
     let lines = [
         text_line(Align::Center, vec![span("a", bold())]),
         directive_line(Align::Center, Directive::feed(2).unwrap()),
@@ -612,7 +612,7 @@ fn matches_java_for_a_feed_between_centred_lines() {
 
 /// A rule ends with a bare LF whatever the device's linefeed policy is.
 #[test]
-fn matches_java_for_a_rule_under_crlf_and_none() {
+fn matches_recorded_bytes_for_a_rule_under_crlf_and_none() {
     let euro = directive_line(Align::Right, Directive::rule("€".to_string()).unwrap());
     assert_eq!(
         ok(&[euro], Codepage::Cp858, Linefeed::Crlf, 5),
@@ -633,7 +633,7 @@ fn matches_java_for_a_rule_under_crlf_and_none() {
 
 /// The rule leaves plain style in effect, so plain text after it needs no preamble.
 #[test]
-fn matches_java_for_plain_text_after_a_rule() {
+fn matches_recorded_bytes_for_plain_text_after_a_rule() {
     let lines = [
         directive_line(Align::Left, Directive::rule("-".to_string()).unwrap()),
         text_line(Align::Left, vec![span("x", plain())]),
@@ -649,7 +649,7 @@ fn matches_java_for_plain_text_after_a_rule() {
 }
 
 #[test]
-fn matches_java_for_cuts_and_codepage_tables() {
+fn matches_recorded_bytes_for_cuts_and_codepage_tables() {
     assert_eq!(
         ok(
             &[directive_line(Align::Left, Directive::cut(CutMode::Full))],
@@ -675,7 +675,7 @@ fn matches_java_for_cuts_and_codepage_tables() {
 
 /// Text and directives on one line: the text, its linefeed, then each directive in order.
 #[test]
-fn matches_java_for_text_followed_by_directives_on_one_line() {
+fn matches_recorded_bytes_for_text_followed_by_directives_on_one_line() {
     let line = Line {
         align: Align::Center,
         wrap: None,
@@ -695,7 +695,7 @@ fn matches_java_for_text_followed_by_directives_on_one_line() {
 }
 
 #[test]
-fn matches_java_for_a_qr_code() {
+fn matches_recorded_bytes_for_a_qr_code() {
     assert_eq!(
         ok(
             &[directive_line(Align::Center, qr("x", 3))],
@@ -713,7 +713,7 @@ fn matches_java_for_a_qr_code() {
 /// The library declares the length in UTF-16 units and then writes that many bytes of the
 /// UTF-8 encoding, so non-ASCII content arrives cut short. Reproduced, not corrected.
 #[test]
-fn matches_java_for_non_ascii_qr_content() {
+fn matches_recorded_bytes_for_non_ascii_qr_content() {
     assert_eq!(
         ok(
             &[directive_line(Align::Left, qr("ä€x😀", 16))],
@@ -730,7 +730,7 @@ fn matches_java_for_non_ascii_qr_content() {
 }
 
 #[test]
-fn matches_java_for_pdf417_symbols() {
+fn matches_recorded_bytes_for_pdf417_symbols() {
     let cases = [
         (
             Align::Right,
@@ -769,7 +769,7 @@ fn matches_java_for_pdf417_symbols() {
 }
 
 #[test]
-fn matches_java_for_every_barcode_symbology() {
+fn matches_recorded_bytes_for_every_barcode_symbology() {
     const HEAD: &str = "1B 40 1B 74 13 1D 68 64 1D 77 02 1D 48 30 1D 66 30 1B 61 31 1D 6B";
     let cases = [
         (
@@ -918,7 +918,7 @@ fn leaves_function_a_content_unbounded() {
 }
 
 #[test]
-fn matches_java_for_images() {
+fn matches_recorded_bytes_for_images() {
     assert_eq!(
         ok(
             &[directive_line(
@@ -945,7 +945,7 @@ fn matches_java_for_images() {
 /// The library rebuilds the raster dot by dot from the image's width, so a set bit in a
 /// row's padding never reaches the printer.
 #[test]
-fn clears_set_bits_in_the_padding_as_java_does() {
+fn clears_set_bits_in_the_padding() {
     assert_eq!(
         ok(
             &[directive_line(
@@ -970,7 +970,7 @@ fn clears_set_bits_in_the_padding_as_java_does() {
 }
 
 #[test]
-fn matches_java_for_a_drawer_pulse_between_bold_lines() {
+fn matches_recorded_bytes_for_a_drawer_pulse_between_bold_lines() {
     let lines = [
         bold_line("a"),
         directive_line(Align::Left, Directive::drawer(2).unwrap()),
@@ -988,7 +988,7 @@ fn matches_java_for_a_drawer_pulse_between_bold_lines() {
 
 /// A code point the table lacks becomes one `?`, a surrogate pair included.
 #[test]
-fn matches_java_for_unmappable_text() {
+fn matches_recorded_bytes_for_unmappable_text() {
     assert_eq!(
         render_text("a😀b€", Codepage::Cp437, Linefeed::None),
         hex(
@@ -999,7 +999,7 @@ fn matches_java_for_unmappable_text() {
 
 /// Fills are resolved into spans before rendering, so any left on a line are not drawn.
 #[test]
-fn ignores_unresolved_fills_as_java_does() {
+fn ignores_unresolved_fills() {
     let line = Line {
         align: Align::Left,
         wrap: None,

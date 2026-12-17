@@ -1,4 +1,4 @@
-//! Ports PrintServiceTest: the print queues follow the device set the server pushes.
+//! The print queues follow the device set the server pushes.
 //!
 //! Ports are fakes registered by name, standing in for the serial layer that would have
 //! reconciled first. What these pin down is which queues survive a snapshot: a queue that is
@@ -282,7 +282,7 @@ fn releases_the_payload_when_a_job_is_cancelled_or_fails() {
 }
 
 // -------------------------------------------------------------------------------------------
-// Beyond the Java suite: how submit and accept settle a record the queue will not take.
+// How submit and accept settle a record the queue will not take.
 // -------------------------------------------------------------------------------------------
 
 #[test]
