@@ -9,6 +9,7 @@ fn accepts_loopback_names_and_literals() {
         "::1",
         "[::1]",
         "127.1",
+        "127.0.1",
     ] {
         assert!(is_loopback(host), "{host}");
     }
@@ -19,6 +20,9 @@ fn rejects_everything_else() {
     for host in [
         "127.evil.com",
         "127.0.0.1.evil.example",
+        "0127.0.0.1",
+        "127.0.0.01",
+        "00127.1",
         "example.com",
         "10.0.0.1",
         "",

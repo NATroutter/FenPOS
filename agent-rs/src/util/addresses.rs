@@ -38,6 +38,11 @@ fn parse_ipv4_shorthand(host: &str) -> Option<Ipv4Addr> {
     if parts.is_empty() || parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
         return None;
     }
+    // A leading zero means octal to inet_aton and getaddrinfo, so "0127.0.0.1" is 87.0.0.1.
+    // Refuse instead of guessing which reading a later resolver will apply.
+    if parts.iter().any(|p| p.len() > 1 && p.starts_with('0')) {
+        return None;
+    }
     let numbers: Vec<u64> = parts
         .iter()
         .map(|p| p.parse::<u64>().ok())
