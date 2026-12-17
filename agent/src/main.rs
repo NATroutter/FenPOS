@@ -47,16 +47,29 @@ async fn run() -> ExitCode {
         provider: Arc::new(SystemPorts::new()),
         env: Box::new(|name| std::env::var(name).ok()),
     };
-    let Ok(agent) = Agent::start(options).await else {
+
+    // Listen before anything starts. Startup can wait on the server while it pairs from the
+    // environment, and in a container this process is PID 1, which ignores a signal it has no
+    // handler for, so a stop sent then would otherwise go unheard. The handlers are also in place
+    // before the console's first prompt, so nothing the line editor does around a prompt can
+    // leave the process with only the default action, which ends it without a shutdown.
+    let mut signals = StopSignals::listen();
+
+    // No console runs yet, so any stop signal ends startup. Startup is cancelled where it stands:
+    // nothing is printing yet, and an interrupted pairing is tried again on the next start.
+    let started = tokio::select! {
+        started = Agent::start(options) => started,
+        true = signals.requested(|| false) => {
+            logging::info("Stopped before startup finished");
+            logging::flush();
+            return ExitCode::SUCCESS;
+        }
+    };
+    let Ok(agent) = started else {
         // The reason is already in the log.
         logging::flush();
         return ExitCode::FAILURE;
     };
-
-    // Listen before the console exists. The handlers are then in place before the first prompt,
-    // whichever thread gets going first, and nothing the line editor does around a prompt can
-    // leave the process with only the default action, which ends it without a shutdown.
-    let signals = StopSignals::listen();
 
     // Started last, so its prompt appears once the startup log has settled.
     agent.start_console();
@@ -122,8 +135,10 @@ impl StopSignals {
 
     /// Resolves to true once the agent should stop. Resolves to false if no handler was
     /// installed, in which case nothing here will ever ask the agent to stop.
+    ///
+    /// Safe to cancel and call again: a signal that arrives in between is held for the next call.
     #[cfg(any(unix, windows))]
-    async fn requested(mut self, console_running: impl Fn() -> bool) -> bool {
+    async fn requested(&mut self, console_running: impl Fn() -> bool) -> bool {
         loop {
             tokio::select! {
                 Some(()) = async { self.terminate.as_mut()?.recv().await } => return true,
@@ -138,7 +153,7 @@ impl StopSignals {
     }
 
     #[cfg(not(any(unix, windows)))]
-    async fn requested(self, _console_running: impl Fn() -> bool) -> bool {
+    async fn requested(&mut self, _console_running: impl Fn() -> bool) -> bool {
         false
     }
 }
