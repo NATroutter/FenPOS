@@ -15,8 +15,9 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 # No file history: the console keeps what was typed in memory only, so a pairing code typed at it
-# never reaches the disk.
-rustyline = { version = "19", default-features = false }
+# never reaches the disk. With signal-hook the editor watches only window resizes and never
+# replaces the SIGINT handler, which would otherwise be swapped out and back around every prompt.
+rustyline = { version = "19", default-features = false, features = ["signal-hook"] }
 serde = "1"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 serialport = { version = "4", default-features = false }
