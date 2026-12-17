@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod device;
 pub mod diagnostics;
 pub mod encoding;

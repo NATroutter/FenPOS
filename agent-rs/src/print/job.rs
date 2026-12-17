@@ -26,7 +26,8 @@ pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 /// read behind the network.
 ///
 /// Runs on queue worker threads and on whichever thread cancels or fails a job. It must not
-/// panic: release builds abort on panic, so a panicking listener takes the whole agent down.
+/// panic: nothing between the job and the listener catches it, so a panic unwinds through the
+/// queue worker and stops that queue for every job behind it.
 pub type JobListener = Arc<dyn Fn(&Arc<PrintJob>, JobState) + Send + Sync>;
 
 /// The job has finished, so its payload was released.

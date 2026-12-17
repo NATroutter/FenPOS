@@ -202,8 +202,8 @@ impl PrintService {
     ///
     /// Job state changes reach the listener set with [`JobStore::listener`] on
     /// [`PrintService::jobs`]. That listener runs on queue worker threads and on whichever thread
-    /// cancels or fails a job, and it must not panic: release builds abort on panic, so a
-    /// panicking listener takes the whole agent down.
+    /// cancels or fails a job, and it must not panic: the panic would unwind through a queue
+    /// worker and stop that queue for every job behind it.
     pub fn new(settings: JobSettings, ports: PortLookup, clock: Clock) -> PrintService {
         PrintService {
             settings: Mutex::new(settings),

@@ -90,8 +90,8 @@ impl JobStore {
     /// Applies to jobs created from now on. Jobs already in flight keep the listener they were
     /// created with, which is what makes this safe to call while the queues are running.
     ///
-    /// The listener must not panic: release builds abort on panic, so a panicking listener takes
-    /// the whole agent down.
+    /// The listener must not panic: the panic would unwind through a queue worker and stop that
+    /// queue for every job behind it.
     pub fn listener(&self, listener: JobListener) {
         *lock(&self.listener) = listener;
     }

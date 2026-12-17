@@ -149,8 +149,8 @@ impl PrintQueue {
     /// Creates a queue holding at most `capacity` pending jobs for `port`.
     ///
     /// Job state changes are reported through the listener each job was created with, which runs
-    /// on this queue's worker thread. A listener must not panic: release builds abort on panic,
-    /// so a panicking listener takes the whole agent down.
+    /// on this queue's worker thread. A listener must not panic: the panic would unwind through
+    /// the worker and stop this queue for every job behind it.
     ///
     /// # Panics
     ///
