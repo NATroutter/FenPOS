@@ -12,7 +12,7 @@ mod support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fenpos_agent::enums::{JobState, LogLevel};
 use fenpos_agent::link::FrameSender;
@@ -26,7 +26,9 @@ use fenpos_agent::link::frames::{
     AgentFrame, CommandResult, JobUpdate, LogLine, ServerFrame, StatusReport,
 };
 use fenpos_agent::util::text::safe;
+use support::dispatcher_stack::Stack;
 use support::fake_link_server::{FakeLinkServer, paired_store, unpaired_store};
+use support::fake_ports::WriteMode;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -975,4 +977,91 @@ async fn omits_an_outstanding_list_over_the_cap() {
         &hello[..200.min(hello.len())]
     );
     client.shutdown().await;
+}
+
+// ---------------------------------------------------------------------
+// With the real dispatcher behind the link
+// ---------------------------------------------------------------------
+
+/// How long the fake printer holds a raw write: longer than the server's ten second heartbeat
+/// timeout, so a link that stopped reading while the dispatcher waited would be terminated.
+const RAW_STALL: Duration = Duration::from_secs(15);
+
+/// One device on the port the fake system lists, opened as soon as it is configured.
+const KITCHEN_SYNC: &str = r#"{"type":"config.sync","assets":[],"devices":[{"name":"kitchen","port":"COM3","baudRate":19200,"dataBits":8,"stopBits":1,"parity":"NONE","flowControl":"NONE","writeTimeoutMs":5000,"autoConnect":true,"autoReconnect":false,"reconnectDelaySeconds":5,"columns":32,"codepage":"CP858","paused":false,"maxQueueDepth":10}]}"#;
+
+/// Reads frames from the client until one contains `fragment`.
+async fn await_frame_containing(
+    server: &FakeLinkServer,
+    fragment: &str,
+    timeout: Duration,
+) -> String {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame = server
+            .await_frame(left)
+            .await
+            .unwrap_or_else(|| panic!("no frame containing '{fragment}' arrived"));
+        if frame.contains(fragment) {
+            return frame;
+        }
+    }
+}
+
+/// A raw write holds the dispatcher for as long as the port takes. The link keeps reading the
+/// socket throughout, so every ping is answered while the write is still going, and the answer to
+/// the write follows once it returns, on the same connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_pings_while_a_raw_write_holds_the_dispatcher() {
+    let _gate = exclusive().await;
+    let server = FakeLinkServer::start().await;
+    let (_dir, store) = paired_store("raw-stall", &server.uri(), "token");
+    let stack = Stack::new();
+    let (frames, handled) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    stack.dispatcher.attach(client.clone());
+    let handler = tokio::spawn(stack.dispatcher.clone().run(handled));
+    client.start();
+    await_frame(&server).await;
+
+    server.send(KITCHEN_SYNC);
+    await_frame_containing(&server, "status.report", PATIENCE).await;
+    stack.ports.set_write_mode(WriteMode::Stall(RAW_STALL));
+
+    let sent = Instant::now();
+    server.send(r#"{"type":"raw.write","requestId":"req-1","device":"kitchen","bytes":"QUJD"}"#);
+    let ports = stack.ports.clone();
+    let started = tokio::task::spawn_blocking(move || ports.await_writes_started(1, PATIENCE))
+        .await
+        .unwrap();
+    assert!(started, "the raw write never reached the port");
+
+    let mut pings = 0;
+    while sent.elapsed() + Duration::from_secs(3) < RAW_STALL {
+        server.send_ping();
+        assert!(
+            server.await_pong(Duration::from_secs(2)).await,
+            "no pong {:?} into a raw write: the socket is not being read",
+            sent.elapsed()
+        );
+        pings += 1;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    assert!(pings >= 3, "only {pings} pings fitted inside the write");
+
+    let answer = await_frame_containing(&server, "command.result", RAW_STALL * 2).await;
+    assert!(
+        sent.elapsed() >= RAW_STALL,
+        "the answer came after {:?}, before the write returned",
+        sent.elapsed()
+    );
+    let answer = parse(&answer);
+    assert_eq!(answer["requestId"], "req-1");
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["message"], "Wrote 3 bytes");
+    assert_eq!(server.connections(), 1);
+
+    client.shutdown().await;
+    handler.abort();
 }

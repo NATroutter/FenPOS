@@ -1,12 +1,13 @@
 //! The WebSocket link to the server: the frames it carries and the codec that reads and writes
-//! them, the pacing of reconnects and raw writes, the forwarded log and the renderer for
-//! dispatched jobs.
+//! them, the pacing of reconnects and raw writes, the forwarded log, the renderer for dispatched
+//! jobs and the dispatcher that acts on every frame.
 
 pub mod agent_info;
 pub mod agent_log;
 pub mod backoff;
 pub mod client;
 pub mod codec;
+pub mod dispatcher;
 pub mod frames;
 mod instant;
 pub mod ir;

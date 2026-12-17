@@ -23,6 +23,9 @@ pub enum WriteMode {
     Budget(usize),
     /// Every call fails with this error kind, the way a real port reports a lost device.
     Fail(io::ErrorKind),
+    /// Every call waits this long and then accepts every byte, the way a write to a printer that
+    /// is slow to drain holds its caller.
+    Stall(Duration),
 }
 
 struct State {
@@ -33,6 +36,8 @@ struct State {
     mode: WriteMode,
     accepted: usize,
     written: Vec<u8>,
+    /// Write calls that have begun, whether or not they have returned.
+    writes_started: usize,
 }
 
 pub struct FakePorts {
@@ -53,6 +58,7 @@ impl FakePorts {
                 mode: WriteMode::Accept,
                 accepted: 0,
                 written: Vec::new(),
+                writes_started: 0,
             }),
             changed: Condvar::new(),
         })
@@ -90,6 +96,24 @@ impl FakePorts {
     /// Every byte accepted by any port this provider opened.
     pub fn written(&self) -> Vec<u8> {
         self.lock().written.clone()
+    }
+
+    /// Blocks until at least `count` write calls have begun on ports this provider opened.
+    pub fn await_writes_started(&self, count: usize, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        while state.writes_started < count {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
     }
 
     /// Blocks until `list` has been called at least `count` times in total.
@@ -149,8 +173,16 @@ impl RawPort for FakeRawPort {
             return Err(io::Error::other("provider dropped"));
         };
         let mut state = ports.lock();
+        state.writes_started += 1;
+        ports.changed.notify_all();
+        if let WriteMode::Stall(delay) = state.mode {
+            // Released while waiting, so the test can still read the provider.
+            drop(state);
+            std::thread::sleep(delay);
+            state = ports.lock();
+        }
         let accepted = match state.mode {
-            WriteMode::Accept => buf.len(),
+            WriteMode::Accept | WriteMode::Stall(_) => buf.len(),
             WriteMode::Budget(total) => {
                 let left = total.saturating_sub(state.accepted);
                 if left == 0 {

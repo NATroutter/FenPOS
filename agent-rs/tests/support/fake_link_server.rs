@@ -105,36 +105,58 @@ impl FakeLinkServer {
                     *shared.current.lock().unwrap() = Some(out_tx);
                     shared.connections.fetch_add(1, Ordering::SeqCst);
 
+                    let record = |incoming: Option<Result<Message, _>>| -> bool {
+                        match incoming {
+                            Some(Ok(Message::Text(text))) => {
+                                shared.received.lock().unwrap().push(text.to_string());
+                                let _ = frames_tx.send(text.to_string());
+                                true
+                            }
+                            Some(Ok(Message::Pong(_))) => {
+                                let _ = pongs_tx.send(());
+                                true
+                            }
+                            Some(Ok(Message::Close(frame))) => {
+                                let close = match frame {
+                                    Some(frame) => ClientClose {
+                                        code: u16::from(frame.code),
+                                        reason: frame.reason.to_string(),
+                                    },
+                                    None => ClientClose {
+                                        code: 1005,
+                                        reason: String::new(),
+                                    },
+                                };
+                                let _ = closes_tx.send(close);
+                                true
+                            }
+                            Some(Ok(_)) => true,
+                            Some(Err(_)) | None => false,
+                        }
+                    };
+
                     loop {
+                        // Reading comes first, so what the client already sent, a close above
+                        // all, is recorded before a send to a socket it has since dropped fails.
                         tokio::select! {
+                            biased;
+                            incoming = source.next() => {
+                                if !record(incoming) {
+                                    return;
+                                }
+                            }
                             outgoing = out_rx.recv() => match outgoing {
                                 Some(message) => {
                                     if sink.send(message).await.is_err() {
+                                        // The client may have closed while this was being sent.
+                                        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                                            while record(source.next().await) {}
+                                        })
+                                        .await;
                                         return;
                                     }
                                 }
                                 None => return,
-                            },
-                            incoming = source.next() => match incoming {
-                                Some(Ok(Message::Text(text))) => {
-                                    shared.received.lock().unwrap().push(text.to_string());
-                                    let _ = frames_tx.send(text.to_string());
-                                }
-                                Some(Ok(Message::Pong(_))) => {
-                                    let _ = pongs_tx.send(());
-                                }
-                                Some(Ok(Message::Close(frame))) => {
-                                    let close = match frame {
-                                        Some(frame) => ClientClose {
-                                            code: u16::from(frame.code),
-                                            reason: frame.reason.to_string(),
-                                        },
-                                        None => ClientClose { code: 1005, reason: String::new() },
-                                    };
-                                    let _ = closes_tx.send(close);
-                                }
-                                Some(Ok(_)) => {}
-                                Some(Err(_)) | None => return,
                             },
                         }
                     }
