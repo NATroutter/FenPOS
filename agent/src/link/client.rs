@@ -165,6 +165,9 @@ struct Inner {
     /// Which run of the reconnect loop is current. Starting and stopping both move it on, so a
     /// loop that is still winding down can tell it no longer speaks for the link.
     run: u64,
+    /// The run the last start began. A loop whose run is this one has been superseded by stops
+    /// alone, never by a newer start.
+    started: u64,
     stop: Option<watch::Sender<Option<String>>>,
     task: Option<JoinHandle<()>>,
     /// Where frames go while a socket is open.
@@ -263,6 +266,7 @@ impl LinkClient {
                 state: LinkState::Idle,
                 identity: None,
                 run: 0,
+                started: 0,
                 stop: None,
                 task: None,
                 outbound: None,
@@ -293,6 +297,7 @@ impl LinkClient {
             previous.send_replace(Some("link restarted".to_string()));
         }
         inner.run += 1;
+        inner.started = inner.run;
         inner.state = LinkState::Connecting;
         inner.identity = Some(identity.clone());
         inner.outbound = None;
@@ -400,15 +405,7 @@ impl LinkClient {
 
     /// Stops the link from inside the loop. Returns false when `run` was already superseded.
     fn halt(&self, run: u64) -> bool {
-        let mut inner = self.lock();
-        if inner.run != run {
-            return false;
-        }
-        inner.run += 1;
-        inner.state = LinkState::Stopped;
-        inner.identity = None;
-        inner.outbound = None;
-        true
+        halt_locked(&mut self.lock(), run)
     }
 
     // ---------------------------------------------------------------------
@@ -519,19 +516,28 @@ impl LinkClient {
         let (close_tx, close_rx) = oneshot::channel();
         let mut writer = tokio::spawn(write(sink, queue, stop.clone(), close_rx));
 
+        // Built before the lock is taken, because building it asks for the outstanding jobs.
+        let hello = self.encoded_hello();
         let installed = {
             let mut inner = self.lock();
             if inner.run == run {
+                // The server reads the first frame as the handshake. The hello goes into the
+                // fresh queue before the queue is published, under the lock `send` queues under,
+                // so nothing another thread sends can reach the server ahead of it.
+                let queued =
+                    hello.is_some_and(|hello| outbound.try_send(Message::text(hello)).is_ok());
                 inner.outbound = Some(outbound);
                 inner.state = LinkState::Connected;
-                true
+                Some(queued)
             } else {
-                false
+                None
             }
         };
-        if installed {
+        if let Some(hello_queued) = installed {
             logging::info(&format!("Link established to {shown}"));
-            self.send(AgentFrame::Hello(self.hello()));
+            if hello_queued {
+                logging::debug("Sent hello");
+            }
         }
 
         let ended = self.read(&mut source, stop, close_tx).await;
@@ -661,8 +667,16 @@ impl LinkClient {
 
     /// Stops for good rather than reconnecting: the credential this link was using no longer
     /// exists on the server. What happens to the stored copy is the registered handler's business.
+    ///
+    /// A stop that arrived while the close was being finished does not change what the server
+    /// said, so the handler still runs. Only a newer start, which now speaks for the link, means
+    /// this run has nothing left to report.
     fn unpaired_by_server(&self, run: u64) {
-        if !self.halt(run) {
+        let report = {
+            let mut inner = self.lock();
+            halt_locked(&mut inner, run) || inner.started == run
+        };
+        if !report {
             return;
         }
         logging::warn(
@@ -674,6 +688,20 @@ impl LinkClient {
         {
             logging::error("The unpair handler failed, which is a bug in this agent");
         }
+    }
+
+    /// The hello as it goes on the wire, or `None` when it is over the frame limit and would only
+    /// make the server close the link.
+    fn encoded_hello(&self) -> Option<String> {
+        let json = codec::write(&AgentFrame::Hello(self.hello()));
+        if json.len() > MAX_OUTBOUND_FRAME_BYTES {
+            logging::warn(&format!(
+                "Did not send hello: it is {} bytes, over the {MAX_OUTBOUND_FRAME_BYTES} byte limit the server accepts",
+                json.len()
+            ));
+            return None;
+        }
+        Some(json)
     }
 
     fn hello(&self) -> Hello {
@@ -755,6 +783,19 @@ impl FrameSender for LinkClient {
             }
         }
     }
+}
+
+/// Stops the link for `run`, under a lock already held. Returns false when `run` was already
+/// superseded.
+fn halt_locked(inner: &mut Inner, run: u64) -> bool {
+    if inner.run != run {
+        return false;
+    }
+    inner.run += 1;
+    inner.state = LinkState::Stopped;
+    inner.identity = None;
+    inner.outbound = None;
+    true
 }
 
 /// Written by hand so nothing about the credential can reach a log line.

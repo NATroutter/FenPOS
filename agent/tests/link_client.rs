@@ -11,7 +11,7 @@
 mod support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use fenpos_agent::enums::{JobState, LogLevel};
@@ -373,6 +373,87 @@ async fn omits_outstanding_when_it_has_no_answer() {
 
     let hello = await_frame(&server).await;
     assert!(!hello.contains("outstanding"), "{hello}");
+    client.shutdown().await;
+}
+
+/// The server reads the first frame of a connection as its handshake. A frame another thread
+/// sends while the hello is still being built must not overtake it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_reaches_the_server_ahead_of_the_hello() {
+    let _gate = exclusive().await;
+    let server = FakeLinkServer::start().await;
+    let (_dir, store) = paired_store("hello-first", &server.uri(), "token");
+    let (frames, _rx) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    let link: Arc<OnceLock<Weak<LinkClient>>> = Arc::new(OnceLock::new());
+    let early = link.clone();
+    client.outstanding_jobs(Box::new(move || {
+        // A print worker reporting a job at the moment the hello is being built.
+        if let Some(client) = early.get().and_then(Weak::upgrade) {
+            client.send(log_line("sent while the hello was being built".to_string()));
+        }
+        Some(Vec::new())
+    }));
+    link.set(Arc::downgrade(&client)).unwrap();
+    client.start();
+
+    let first = await_frame(&server).await;
+    assert!(first.contains("\"type\":\"hello\""), "{first}");
+    client.shutdown().await;
+}
+
+/// The server has forgotten the credential whether or not a stop arrives while the agent is
+/// finishing the close, so a stop racing a 4003 must not lose the unpair.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unpair_close_is_still_reported_when_a_stop_races_it() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    let _gate = exclusive().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (closed_tx, closed) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::from(4003),
+                reason: "agent unpaired".into(),
+            })))
+            .await
+            .unwrap();
+        let _ = closed_tx.send(());
+        // The socket is held open and never read, so the agent spends its whole close timeout
+        // finishing the close.
+        std::future::pending::<()>().await;
+    });
+    let (_dir, store) = paired_store("unpair-race", &format!("http://127.0.0.1:{port}"), "token");
+    let (frames, _rx) = mpsc::channel(4);
+    let client = LinkClient::new(store, info(), frames);
+    let unpaired = Arc::new(AtomicUsize::new(0));
+    let count = unpaired.clone();
+    client.on_unpaired(Box::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    client.start();
+    tokio::time::timeout(PATIENCE, closed)
+        .await
+        .expect("the server never closed")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    client.stop("operator stop");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while unpaired.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(unpaired.load(Ordering::SeqCst), 1);
+    assert_eq!(client.state(), LinkState::Stopped);
+    server.abort();
     client.shutdown().await;
 }
 
