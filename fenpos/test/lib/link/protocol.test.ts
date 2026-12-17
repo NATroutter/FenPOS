@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -409,19 +408,17 @@ describe("configSyncSchema", () => {
 });
 
 /**
- * Guards `jobSettingsSchema` and `agentSettingsSchema` against the bounds `FrameCodec`'s
- * `readJobSettings` and `readAgentSettings` restate on the agent.
+ * Guards `jobSettingsSchema` and `agentSettingsSchema` against the bounds `read_jobs` and
+ * `read_agent` in the agent's `link/codec.rs` restate.
  *
  * The duplication is deliberate — a receiver that trusted the sender's own validation would not
  * have validated anything — but it means the same names and numbers exist in two languages with
  * nothing keeping them in sync. A bound edited on one side only produces a settings value the
- * server accepts and the agent silently reinterprets, or refuses outright, so the Java source is
+ * server accepts and the agent silently reinterprets, or refuses outright, so the Rust source is
  * parsed and compared directly rather than trusting the two files to agree by inspection. Mirrors
- * the approach `test/lib/domain/enums.test.ts` takes against the Java enums.
+ * the approach `test/lib/domain/enums.test.ts` takes against the Rust enums.
  */
-const FRAME_CODEC_DIR = fileURLToPath(
-	new URL("../../../../agent/src/main/java/fi/natroutter/fenpos/link/", import.meta.url),
-);
+const FRAME_CODEC = fileURLToPath(new URL("../../../../agent/src/link/codec.rs", import.meta.url));
 
 interface RestatedBound {
 	min: number;
@@ -429,26 +426,24 @@ interface RestatedBound {
 }
 
 /**
- * Extracts the field names and bounds a private `FrameCodec` reader method restates from its
+ * Extracts the field names and bounds a private codec reader function restates from its
  * schema counterpart.
  *
- * Scoped to the method body rather than the whole file, so a `requireBoundedInt` call anywhere
- * else in `FrameCodec.java` — including the other reader this same file guards — cannot be
- * mistaken for one of this method's fields. Shared by the `jobSettingsSchema` and
- * `agentSettingsSchema` parity checks below, parameterised on the method's name and the name of
- * the `JsonObject` parameter its `requireBoundedInt` calls read from.
+ * Scoped to the function body rather than the whole file, so a `require_bounded_int` call anywhere
+ * else in `codec.rs` — including the other reader this same file guards — cannot be
+ * mistaken for one of this function's fields. Shared by the `jobSettingsSchema` and
+ * `agentSettingsSchema` parity checks below, parameterised on the function's name and the name of
+ * the parameter its `require_bounded_int` calls read from.
  *
- * @param methodName    the private static method to read, e.g. `readJobSettings`
- * @param parameterName the `JsonObject` parameter name that method's `requireBoundedInt` calls use
+ * @param functionName  the private function to read, e.g. `read_jobs`
+ * @param parameterName the parameter name that function's `require_bounded_int` calls use
  */
-function javaRestatedBounds(methodName: string, parameterName: string): Record<string, RestatedBound> {
-	const source = readFileSync(join(FRAME_CODEC_DIR, "FrameCodec.java"), "utf8")
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/\/\/.*$/gm, "");
+function rustRestatedBounds(functionName: string, parameterName: string): Record<string, RestatedBound> {
+	const source = readFileSync(FRAME_CODEC, "utf8").replace(/\/\/.*$/gm, "");
 
-	const signature = source.search(new RegExp(`private static \\w+ ${methodName}\\(`));
+	const signature = source.search(new RegExp(`\\bfn ${functionName}\\(`));
 	if (signature === -1) {
-		throw new Error(`${methodName} not found in FrameCodec.java`);
+		throw new Error(`${functionName} not found in codec.rs`);
 	}
 
 	const bodyStart = source.indexOf("{", signature);
@@ -465,13 +460,13 @@ function javaRestatedBounds(methodName: string, parameterName: string): Record<s
 		}
 	}
 	if (bodyEnd === -1) {
-		throw new Error(`${methodName} has no closing brace`);
+		throw new Error(`${functionName} has no closing brace`);
 	}
 	const body = source.slice(bodyStart, bodyEnd);
 
 	const bounds: Record<string, RestatedBound> = {};
 	const pattern = new RegExp(
-		`requireBoundedInt\\(\\s*${parameterName},\\s*"(\\w+)",\\s*([\\d_]+),\\s*([\\d_]+)\\s*\\)`,
+		`require_bounded_int\\(\\s*${parameterName},\\s*"(\\w+)",\\s*([\\d_]+),\\s*([\\d_]+)\\s*\\)`,
 		"g",
 	);
 	for (const match of body.matchAll(pattern)) {
@@ -481,8 +476,8 @@ function javaRestatedBounds(methodName: string, parameterName: string): Record<s
 	return bounds;
 }
 
-describe("job settings bounds match FrameCodec.readJobSettings", () => {
-	const javaBounds = javaRestatedBounds("readJobSettings", "jobs");
+describe("job settings bounds match read_jobs in the agent's codec", () => {
+	const javaBounds = rustRestatedBounds("read_jobs", "jobs");
 	const tsFields = jobSettingsSchema.shape;
 
 	it("restates exactly the three fields jobSettingsSchema declares", () => {
@@ -514,11 +509,11 @@ describe("job settings bounds match FrameCodec.readJobSettings", () => {
 });
 
 /**
- * Guards `agentSettingsSchema` against the bounds `FrameCodec.readAgentSettings` restates on the
- * agent — the same parity check as above, applied to the three settings that ride the same frame.
+ * Guards `agentSettingsSchema` against the bounds `read_agent` restates in the agent's codec
+ * — the same parity check as above, applied to the three settings that ride the same frame.
  */
-describe("agent settings bounds match FrameCodec.readAgentSettings", () => {
-	const javaBounds = javaRestatedBounds("readAgentSettings", "agent");
+describe("agent settings bounds match read_agent in the agent's codec", () => {
+	const javaBounds = rustRestatedBounds("read_agent", "agent");
 	const tsFields = agentSettingsSchema.shape;
 
 	it("restates exactly the three fields agentSettingsSchema declares", () => {

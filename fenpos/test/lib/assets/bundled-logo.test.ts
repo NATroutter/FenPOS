@@ -8,7 +8,7 @@ import { ApiError } from "@/lib/errors";
  * That the logo this panel resolves is, dot for dot, the logo the agent prints.
  *
  * The panel previews `<image>fenpos</image>` by dithering `public/fenpos-logo.png`; the agent
- * prints it from a raster committed into its own resources by `pnpm agent:bundle-logo`. Both start
+ * prints it from a raster committed into its own assets by `pnpm agent:bundle-logo`. Both start
  * from the same PNG and run the same `ditherToRaster`, so they *should* agree — but "should" is
  * exactly the word a preview may not rest on. A preview showing a different dither from the paper
  * is worse than the `unknown_asset` it replaced, because that error was at least honest.
@@ -21,9 +21,9 @@ import { ApiError } from "@/lib/errors";
  */
 
 /** Where the agent's committed rasters live, from this package's root. */
-const BUNDLED = path.join("..", "agent", "src", "main", "resources", "bundled");
+const BUNDLED = path.join("..", "agent", "assets", "bundled");
 
-/** Reads one the way `BundledImages.java` does: magic, then a size line, then wrapped base64. */
+/** Reads one the way `bundled.rs` does: magic, then a size line, then wrapped base64. */
 function committed(widthDots: number): { widthDots: number; heightDots: number; packed: Buffer } {
 	const lines = readFileSync(path.join(BUNDLED, `fenpos-logo-${widthDots}.raster`), "utf8").split("\n");
 	expect(lines[0]).toBe("FPR1");
@@ -44,7 +44,7 @@ describe("the bundled logo", () => {
 	});
 
 	/**
-	 * The agent matches a bundled width exactly and never scales — `BundledImages.forDevice` returns
+	 * The agent matches a bundled width exactly and never scales — `bundled::for_device` returns
 	 * an empty resolver otherwise. The panel could dither any width on demand, and that is precisely
 	 * why it must not: a preview at 252 dots would show a picture the agent has no way to print.
 	 */
