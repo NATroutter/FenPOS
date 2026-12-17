@@ -7,6 +7,7 @@ pub mod logging;
 pub mod markup;
 pub mod print;
 pub mod serial;
+pub mod store;
 pub mod util;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
