@@ -24,6 +24,9 @@ pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 /// Called after the transition has been applied and with the job's lock released, because a
 /// listener writes to a socket and holding the job locked across that would block every status
 /// read behind the network.
+///
+/// Runs on queue worker threads and on whichever thread cancels or fails a job. It must not
+/// panic: release builds abort on panic, so a panicking listener takes the whole agent down.
 pub type JobListener = Arc<dyn Fn(&Arc<PrintJob>, JobState) + Send + Sync>;
 
 /// The job has finished, so its payload was released.

@@ -1,12 +1,16 @@
-//! Turning a console request into a payload, and the images and test page that path uses.
+//! Turning a console request into a payload, and the images and test page that path uses, plus
+//! the job records and per-device queues every job passes through.
 //!
-//! Jobs arriving over the link do not pass through here: the server compiles those. This
-//! pipeline serves the console, where a job is composed locally and no server is in the path.
+//! Jobs arriving over the link skip the compiler: the server compiles those. The compiler serves
+//! the console, where a job is composed locally and no server is in the path. Both paths meet in
+//! the print service, which records the job and queues it for its device.
 
 pub mod bundled;
 pub mod compiler;
 pub mod images;
 pub mod job;
+pub mod queue;
+pub mod service;
 pub mod settings;
 pub mod store;
 pub mod synced;
