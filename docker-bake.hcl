@@ -40,15 +40,6 @@ target "agent" {
   tags     = ["${REGISTRY}/${OWNER}/fenpos-agent:local"]
 }
 
-# Not part of the default group: the Rust agent is built on demand until it replaces the Java
-# image, so CI and a plain `docker buildx bake` are unaffected.
-target "agent-rs" {
-  inherits = ["_common"]
-  context  = "agent-rs"
-  contexts = { parity = "agent/src/test/resources/markup" }
-  tags     = ["${REGISTRY}/${OWNER}/fenpos-agent:rust-dev"]
-}
-
 group "default" {
   targets = ["server", "agent"]
 }

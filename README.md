@@ -11,7 +11,7 @@ rooms from each other, and from the machine that talks to them.**
 [![Agent image](https://img.shields.io/badge/ghcr.io-fenpos--agent-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/NATroutter/FenPOS/pkgs/container/fenpos-agent)
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
-[![Java](https://img.shields.io/badge/Java-25-ED8B00?style=flat-square&logo=openjdk&logoColor=white)](https://openjdk.org)
+[![Rust](https://img.shields.io/badge/Rust-agent-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![SQLite](https://img.shields.io/badge/SQLite-Prisma-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://www.prisma.io)
 [![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial-555555?style=flat-square)](#printing)
 
@@ -33,7 +33,7 @@ FenPOS splits that into a **server** you run once and an **agent** you run at ea
 |  | What it does | Image |
 |---|---|---|
 | **Server** | Public API, admin panel, authentication, and every piece of persistent state | `ghcr.io/natroutter/fenpos` |
-| **Agent** | A small Java daemon that drives the printers physically attached to one machine | `ghcr.io/natroutter/fenpos-agent` |
+| **Agent** | A small Rust daemon that drives the printers physically attached to one machine | `ghcr.io/natroutter/fenpos-agent` |
 
 The agent **dials out** and holds the connection open, so a site needs no inbound port, no
 static address and no firewall change. An agent also has nothing listening, so there is no
@@ -58,7 +58,7 @@ the printer.
 
 ## Quick start
 
-> **Docker is the supported way to run FenPOS.** The `pnpm` and `mvn` commands further down
+> **Docker is the supported way to run FenPOS.** The `pnpm` and `cargo` commands further down
 > are only for working on FenPOS itself.
 
 > [!IMPORTANT]
@@ -125,7 +125,7 @@ docker compose -f compose.agent.yaml up -d
 > [!IMPORTANT]
 > **Agents are Linux-only in Docker.** Docker Desktop on Windows and macOS runs containers
 > inside a VM with no serial passthrough, so a COM port cannot be reached from a container at
-> all. Run the jar directly on the JVM there.
+> all. Run the binary directly there (see [Pairing an agent](#pairing-an-agent)).
 
 ### 3 · Both on one machine
 
@@ -214,10 +214,12 @@ environment:
   FENPOS_PAIR_CODE: AG7K-2M9P-X4TR
 ```
 
-**On bare metal**, use the agent's console:
+**On bare metal**, build the agent and use its console:
 
 ```sh
-java -jar fenpos-agent.jar
+cd agent
+cargo build --release
+./target/release/fenpos-agent          # .\target\release\fenpos-agent.exe on Windows
 pair https://fenpos.example.com AG7K-2M9P-X4TR
 ```
 
@@ -317,6 +319,9 @@ secret signs every session out at once even though the account itself is unaffec
 password hash does not depend on it). The agent's `data/` holds only its identity. If you lose
 it, unpair and pair again with a fresh code.
 
+The Rust agent renames an existing Java agent's `data/agent.db` to `agent.db.migrated` on its first
+start. To roll back, rename `data/agent.db.migrated` to `agent.db` and run the Java image.
+
 Upgrades apply their own migrations at container start:
 
 ```sh
@@ -346,9 +351,9 @@ Two print limits changed before 1.0.0. Both matter only to an install that was r
   scan and no endpoint to post to.
 - **The agent container is locked down in the compose files.** It runs as a non-root user with
   every Linux capability dropped, `no-new-privileges` set, and a read-only root filesystem. The
-  only writable paths are its data and log directories and a small tmpfs holding the SQLite
-  driver's native library, so a foothold in the process has nowhere to leave anything that a
-  restart would pick up, and cannot rewrite the jar it runs from.
+  only writable paths are its data and log directories and a small tmpfs, so a foothold in the
+  process has nowhere to leave anything that a restart would pick up, and cannot rewrite the
+  binary it runs from.
 - **Strict TLS.** The agent validates the server's certificate against the system trust
   store, and there is no "trust all certificates" option in any form. There is no certificate
   pinning: an agent accepts any certificate a CA in its trust store has issued for the
@@ -413,12 +418,12 @@ pnpm lint             # Biome
 pnpm build
 ```
 
-The agent needs JDK 25:
+The agent needs a Rust toolchain:
 
 ```sh
 cd agent
-mvn test
-mvn package
+cargo test
+cargo build --release
 ```
 
 <details>
@@ -428,7 +433,7 @@ mvn package
 |---|---|
 | `pnpm auth:recover`<br>(`recover` in a container) | Acts on an account from the host, outside the panel, for when nobody can sign in. `--list` names the accounts, `--reset-password <email>` replaces a credential, `--clear-2fa <email>` drops an enrolment, `--unlock <email>` lifts a lockout, `--clear-allowlist` empties the address allowlist, and `--disable-challenge` switches the bot challenge off, leaving its keys in place. Reach for the last one when the sign-in page answers "That challenge could not be verified" no matter whose password is typed, which is what a site key Cloudflare refuses looks like from the outside. One command at a time, each writing an audit row. |
 | `pnpm db:reset` | Recreates the database from the migrations. Takes everything with it, including the account. The next start mints a fresh setup key and first-run setup runs again. Useful for re-testing that flow, but it is the heavy option: `auth:recover` above is what fixes a locked-out install without discarding agents, devices, keys and history. |
-| `pnpm agent:bundle-logo` | Re-dithers `public/fenpos-logo.png` at each paper width the agent bundles and writes the rasters into `agent/src/main/resources/bundled/`. The output is committed, so the agent builds with Maven alone. Run this only after changing the logo or the widths, and commit what it produces. |
+| `pnpm agent:bundle-logo` | Re-dithers `public/fenpos-logo.png` at each paper width the agent bundles and writes the rasters into `agent/src/main/resources/bundled/`, a path the agent no longer reads: copy them into `agent/assets/bundled/`. The output is committed, so the agent builds with Cargo alone. Run this only after changing the logo or the widths, and commit what it produces. |
 | `pnpm dev:clean` | Clears the `.next` dev cache and restarts. |
 
 If a page in `pnpm dev` renders but never becomes interactive (dead buttons, live values stuck
