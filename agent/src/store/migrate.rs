@@ -27,8 +27,8 @@ const MILLIS_THRESHOLD: i64 = 100_000_000_000;
 ///
 /// This agent never writes `agent.db`, so one that holds an identity was written after any
 /// `identity.json` here, by an older agent run again after a rollback. Its identity is the
-/// current one and replaces the file. The replaced file and any earlier migrated copy are
-/// scrubbed first, so their tokens do not linger on disk.
+/// current one and replaces the file. Any earlier migrated copy is scrubbed first and then the
+/// replaced file, so their tokens do not linger on disk.
 ///
 /// Any failure leaves `agent.db` where it was and leaves no `identity.json` it wrote, so the next
 /// start tries again and the old database stays usable.
@@ -44,6 +44,12 @@ pub fn migrate(data_dir: &Path) -> MigrationOutcome {
         Err(reason) => return MigrationOutcome::Failed(reason),
     };
 
+    // Nothing here destroys the current identity until the earlier migrated copy is gone, so a
+    // failure in that step never costs a working identity.
+    let migrated = data_dir.join(MIGRATED_DB);
+    if let Err(e) = scrub_database(&migrated, MIGRATED_DB) {
+        return MigrationOutcome::Failed(e.to_string());
+    }
     let identity_file = data_dir.join(IDENTITY_FILE);
     if let Err(e) = scrub_identity_file(&identity_file) {
         return MigrationOutcome::Failed(format!("could not remove the old {IDENTITY_FILE}: {e}"));
@@ -51,16 +57,9 @@ pub fn migrate(data_dir: &Path) -> MigrationOutcome {
     if let Err(e) = write_identity_file(data_dir, &identity) {
         return MigrationOutcome::Failed(format!("could not write {IDENTITY_FILE}: {e}"));
     }
-    let migrated = data_dir.join(MIGRATED_DB);
-    let moved = scrub_database(&migrated, MIGRATED_DB)
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            std::fs::rename(&legacy, &migrated)
-                .map_err(|e| format!("could not rename {LEGACY_DB}: {e}"))
-        });
-    if let Err(reason) = moved {
+    if let Err(e) = std::fs::rename(&legacy, &migrated) {
         let _ = std::fs::remove_file(&identity_file);
-        return MigrationOutcome::Failed(reason);
+        return MigrationOutcome::Failed(format!("could not rename {LEGACY_DB}: {e}"));
     }
     // The copy keeps the token until an unpair scrubs it, so nobody else may read it meanwhile.
     if let Err(e) = restrict_to_owner(&migrated) {

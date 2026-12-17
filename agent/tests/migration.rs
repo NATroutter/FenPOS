@@ -364,6 +364,50 @@ fn clear_scrubs_a_plain_database_that_was_never_migrated() {
     );
 }
 
+/// A failed migration leaves agent.db behind. Pairing fresh afterwards must not be undone by the
+/// next start migrating that old row over the new identity.
+#[test]
+fn a_fresh_pairing_survives_a_restart_after_a_failed_migration() {
+    let tmp = TempDir::new("freshpair");
+    make_db(tmp.path(), "TEXT", "2026-01-01T00:00:00Z");
+    std::fs::create_dir(tmp.path().join("identity.json.tmp")).unwrap();
+    let store = IdentityStore::open(tmp.path()).unwrap();
+    assert!(!store.is_paired());
+    assert!(tmp.path().join("agent.db").exists());
+    std::fs::remove_dir(tmp.path().join("identity.json.tmp")).unwrap();
+
+    store.save(&stale_identity()).unwrap();
+    drop(store);
+
+    let restarted = IdentityStore::open(tmp.path()).unwrap();
+    assert_eq!(restarted.identity().unwrap().token, STALE_TOKEN);
+    assert!(!tmp.path().join("agent.db").exists());
+    assert!(
+        !any_file_holds(tmp.path(), TOKEN),
+        "the old database kept its token"
+    );
+}
+
+/// Replacing identity.json comes after every step that can fail, so a failure scrubbing the
+/// earlier migrated copy leaves the current identity alone.
+#[test]
+fn a_failed_scrub_of_the_migrated_copy_leaves_the_identity_file_intact() {
+    let tmp = TempDir::new("scrubfail");
+    IdentityStore::open(tmp.path())
+        .unwrap()
+        .save(&stale_identity())
+        .unwrap();
+    make_db(tmp.path(), "TEXT", "2026-01-01T00:00:00Z");
+    // A directory cannot be scrubbed as a database, so this step fails.
+    std::fs::create_dir(tmp.path().join("agent.db.migrated")).unwrap();
+
+    assert!(matches!(migrate(tmp.path()), MigrationOutcome::Failed(_)));
+
+    assert!(tmp.path().join("agent.db").exists());
+    let store = IdentityStore::open(tmp.path()).unwrap();
+    assert_eq!(store.identity().unwrap().token, STALE_TOKEN);
+}
+
 #[test]
 fn no_database_means_nothing_to_do() {
     let tmp = TempDir::new("none");

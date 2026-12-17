@@ -79,12 +79,33 @@ impl IdentityStore {
     }
 
     /// Stores an identity, replacing any previous one.
+    ///
+    /// A plain `agent.db` still in the directory is there because its migration failed. Left
+    /// alone, a later start would migrate it over this identity, so it is scrubbed and deleted,
+    /// along with any migrated copy. Failing to do so is only logged, since the identity is
+    /// already stored.
     pub fn save(&self, identity: &AgentIdentity) -> Result<(), StoreError> {
         let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
         write_identity_file(&self.dir, identity)
             .map_err(io_error("could not write the identity file"))?;
         *current = Some(identity.clone());
+        self.retire_unmigrated_database();
         Ok(())
+    }
+
+    fn retire_unmigrated_database(&self) {
+        let legacy = self.dir.join(LEGACY_DB);
+        if !legacy.exists() {
+            return;
+        }
+        let migrated = self.dir.join(MIGRATED_DB);
+        let retired = scrub_database(&migrated, MIGRATED_DB)
+            .and_then(|()| scrub_database(&legacy, LEGACY_DB));
+        if let Err(e) = retired {
+            logging::warn(&format!(
+                "Could not remove the old {LEGACY_DB}, a restart may migrate it over this pairing: {e}"
+            ));
+        }
     }
 
     /// Removes the identity and any legacy database, migrated or not, overwriting the token
