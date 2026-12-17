@@ -162,6 +162,20 @@ fn the_reporter_routes_each_level() {
     );
 }
 
+/// The server refuses a log frame with an empty message, so one is never sent.
+#[test]
+fn an_empty_message_is_not_forwarded() {
+    let recorder = Recorder::new(true);
+    let log = log_over(&recorder);
+
+    log.info(Some("kitchen"), "");
+    log.warn(None, "");
+    log.error(None, "");
+    log_over(&recorder).reporter()(LogLevel::Warn, Some("kitchen"), "");
+
+    assert!(recorder.lines().is_empty());
+}
+
 #[test]
 fn the_reporter_keeps_debug_lines_local() {
     let recorder = Recorder::new(true);

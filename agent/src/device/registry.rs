@@ -50,35 +50,39 @@ impl DeviceRegistry {
     ///
     /// Returns every name that was dropped, in the order first seen: a name that appeared more
     /// than once, and a device whose settings cannot describe a working printer. The snapshot is
-    /// authoritative so the last entry for a name wins, but a device that vanishes is something to
-    /// report now rather than discover later from a job that will not print.
+    /// authoritative so the last entry for a name wins, even when that entry is the broken one,
+    /// and a device keeps the place its name first had among the working ones. A device that
+    /// vanishes is something to report now rather than discover later from a job that will not
+    /// print.
     pub fn apply(&self, configs: Vec<DeviceConfig>) -> Vec<String> {
-        let mut ordered: Vec<Device> = Vec::with_capacity(configs.len());
-        let mut by_name: HashMap<String, usize> = HashMap::with_capacity(configs.len());
+        let mut slots: Vec<Option<Device>> = Vec::with_capacity(configs.len());
+        let mut slot_of: HashMap<String, usize> = HashMap::with_capacity(configs.len());
         let mut dropped: Vec<String> = Vec::new();
 
         for config in configs {
             let name = config.name.clone();
-            let Ok(device) = Device::try_from(config) else {
-                if !dropped.contains(&name) {
-                    dropped.push(name);
-                }
-                continue;
-            };
-            match by_name.get(&name) {
-                Some(&index) => {
-                    ordered[index] = device;
-                    if !dropped.contains(&name) {
-                        dropped.push(name);
-                    }
-                }
+            let device = Device::try_from(config).ok();
+            let repeated = slot_of.contains_key(&name);
+            if (device.is_none() || repeated) && !dropped.contains(&name) {
+                dropped.push(name.clone());
+            }
+            match slot_of.get(&name) {
+                Some(&slot) => slots[slot] = device,
+                // A broken first entry takes no place, so the name lands where it first works.
+                None if device.is_none() => {}
                 None => {
-                    by_name.insert(name, ordered.len());
-                    ordered.push(device);
+                    slot_of.insert(name, slots.len());
+                    slots.push(device);
                 }
             }
         }
 
+        let ordered: Vec<Device> = slots.into_iter().flatten().collect();
+        let by_name = ordered
+            .iter()
+            .enumerate()
+            .map(|(index, device)| (device.name.clone(), index))
+            .collect();
         let snapshot = Arc::new(DeviceSnapshot { ordered, by_name });
         *self.devices.write().unwrap_or_else(PoisonError::into_inner) = snapshot;
         dropped

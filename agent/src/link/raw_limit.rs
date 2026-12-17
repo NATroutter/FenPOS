@@ -50,7 +50,9 @@ impl RawWriteLimit {
             refilled: now,
         });
 
-        let elapsed = (now - bucket.refilled).num_milliseconds() as f64 / 1000.0;
+        // A clock set back counts as no time passing, rather than as time taken back out of the
+        // bucket until the clock catches up.
+        let elapsed = (now - bucket.refilled).num_milliseconds().max(0) as f64 / 1000.0;
         bucket.tokens = BURST.min(bucket.tokens + elapsed * PER_SECOND);
         bucket.refilled = now;
         if bucket.tokens < 1.0 {

@@ -238,6 +238,45 @@ fn the_last_entry_for_a_name_wins() {
     assert_eq!("COM2", registry.device("kitchen").unwrap().serial.port);
 }
 
+/// The last entry for a name wins even when it is the broken one, so the device is dropped rather
+/// than kept with settings the server has since replaced.
+#[test]
+fn a_broken_later_entry_for_a_name_drops_the_earlier_one() {
+    let registry = DeviceRegistry::new();
+    let mut broken = wire("kitchen", "COM2", 5, 5000);
+    broken.columns = 0;
+
+    let dropped = registry.apply(vec![
+        wire("kitchen", "COM1", 5, 5000),
+        device("bar"),
+        broken,
+    ]);
+
+    assert_eq!(vec!["kitchen"], dropped);
+    assert!(registry.device("kitchen").is_none());
+    assert_eq!(vec!["bar"], registry.names());
+}
+
+/// A good entry after a broken one for the same name brings the device back, in the place the
+/// name first appeared.
+#[test]
+fn a_good_entry_after_a_broken_one_for_a_name_wins() {
+    let registry = DeviceRegistry::new();
+    let mut broken = wire("kitchen", "COM2", 5, 5000);
+    broken.columns = 0;
+
+    let dropped = registry.apply(vec![
+        wire("kitchen", "COM1", 5, 5000),
+        broken,
+        device("bar"),
+        wire("kitchen", "COM3", 5, 5000),
+    ]);
+
+    assert_eq!(vec!["kitchen"], dropped);
+    assert_eq!("COM3", registry.device("kitchen").unwrap().serial.port);
+    assert_eq!(vec!["kitchen", "bar"], registry.names());
+}
+
 #[test]
 fn a_device_with_no_columns_is_dropped_and_reported() {
     let registry = DeviceRegistry::new();

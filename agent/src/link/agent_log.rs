@@ -70,6 +70,10 @@ impl AgentLog {
     }
 
     fn forward(&self, level: LogLevel, device: Option<&str>, message: &str) {
+        // The server refuses a log frame with an empty message.
+        if message.is_empty() {
+            return;
+        }
         // Whether the link took it does not matter here: the line is already in the local log.
         let _ = self.sender.send(AgentFrame::Log(LogLine {
             level,

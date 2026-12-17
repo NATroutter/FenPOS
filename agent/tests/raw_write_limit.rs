@@ -110,6 +110,26 @@ fn a_fifth_of_a_second_buys_one_write() {
     assert!(!harness.limit.try_acquire("kitchen"));
 }
 
+/// A clock that is set back, by an operator or a time sync, must not drain the bucket until the
+/// clock catches up again.
+#[test]
+fn a_clock_that_steps_back_takes_nothing_from_the_bucket() {
+    let harness = Harness::new();
+    assert!(harness.limit.try_acquire("kitchen"));
+
+    harness.advance(TimeDelta::hours(-1));
+
+    for write in 2..=10 {
+        assert!(
+            harness.limit.try_acquire("kitchen"),
+            "write {write} after the clock stepped back"
+        );
+    }
+    assert!(!harness.limit.try_acquire("kitchen"));
+    harness.advance(TimeDelta::seconds(1));
+    assert!(harness.limit.try_acquire("kitchen"));
+}
+
 #[test]
 fn a_forgotten_device_starts_with_a_full_bucket() {
     let harness = Harness::new();

@@ -331,6 +331,24 @@ fn a_port_whose_settings_failed_to_apply_keeps_retrying() {
     handler.shutdown();
 }
 
+/// A write that loses the device starts a reconnect loop just after releasing the port. An
+/// operator's disconnect can land in that gap, before the loop exists to be stopped, and the loop
+/// must not then reopen the port the operator closed.
+#[test]
+fn a_reconnect_loop_started_after_a_disconnect_does_not_reopen_the_port() {
+    let ports = FakePorts::new(vec![usb_port("COM3", Some("A1"))]);
+    let mut settings = serial_settings("COM3");
+    settings.auto_reconnect = true;
+    let handler = handler(&ports, settings);
+    handler.disconnect();
+
+    handler.start_reconnect_loop();
+
+    assert!(eventually(Duration::from_secs(4), || !handler.is_reconnecting()));
+    assert_eq!(handler.status(), ConnectionStatus::Disconnected);
+    assert_eq!(ports.open_count(), 0);
+}
+
 #[test]
 fn disconnect_stops_the_reconnect_loop_promptly() {
     let ports = FakePorts::new(vec![]);

@@ -368,8 +368,13 @@ impl SerialHandler {
             }
             let mut state = lock(&self.state);
             // Checked under the port lock, so a disconnect that has already stopped this loop
-            // cannot be undone by a connect that was about to start.
-            if signal.is_stopped() || self.shutting_down.load(Ordering::SeqCst) {
+            // cannot be undone by a connect that was about to start. A loop started just after
+            // a disconnect, by a write that lost the device a moment before, finds the port
+            // disconnected and leaves it that way.
+            if signal.is_stopped()
+                || self.shutting_down.load(Ordering::SeqCst)
+                || self.status() == ConnectionStatus::Disconnected
+            {
                 return;
             }
             let status = self.connect_locked(&mut state);
@@ -413,7 +418,8 @@ impl SerialHandler {
         false
     }
 
-    /// Marks the device lost and starts reconnecting if configured to.
+    /// Marks the device lost and closes the port. The caller starts reconnecting once it has
+    /// released the port lock.
     fn handle_lost_device(&self, state: &mut PortState, reason: &str) {
         logging::error(&format!("{} {reason}", self.tag()));
         state.port = None;
