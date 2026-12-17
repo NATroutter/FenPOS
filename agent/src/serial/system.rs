@@ -1,4 +1,5 @@
-//! The operating system's serial ports: listing them, and opening one with every setting applied.
+//! The operating system's printer ports: listing the serial ports and USB printers, and opening
+//! one. A serial port is opened with every setting applied, a USB printer has no such settings.
 //!
 //! The handler and the connection manager reach ports only through [`PortProvider`], so their
 //! behavior can be tested against a scripted provider with no hardware attached.
@@ -9,11 +10,12 @@ use std::io;
 use crate::device::settings::SerialSettings;
 use crate::enums::{Connection, Parity};
 
-/// One serial port as the system reports it.
+/// One serial port or USB printer as the system reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortInfo {
-    /// The short name: `ttyUSB0` on Linux (never `/dev/ttyUSB0`), `COM3` on Windows. Device
-    /// configs hold this form because the panel's port picker is filled from a scan.
+    /// The short name: `ttyUSB0` on Linux (never `/dev/ttyUSB0`), `COM3` on Windows. A USB
+    /// printer is `usb/lp0` on Linux and `USB-0416-5011-<serial>` on Windows. Device configs hold
+    /// this form because the panel's port picker is filled from a scan.
     pub name: String,
     pub description: String,
     /// USB vendor id, 0 for a port that is not USB.
@@ -93,12 +95,13 @@ impl fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// Lists and opens serial ports.
+/// Lists and opens serial ports and USB printers.
 pub trait PortProvider: Send + Sync {
-    /// Every serial port the system reports right now.
+    /// Every serial port and USB printer the system reports right now.
     fn list(&self) -> Vec<PortInfo>;
 
-    /// Opens the listed `port` with every setting in `settings` applied.
+    /// Opens the listed `port`. A serial port gets every setting in `settings` applied. A USB
+    /// printer takes none of them except the write timeout.
     ///
     /// `port` is always an entry from [`PortProvider::list`], never built from a configured
     /// string, so a config cannot steer the open at an arbitrary path. Its
@@ -123,7 +126,7 @@ pub fn port_matches(configured: &str, listed: &str) -> bool {
     configured == listed || configured.strip_prefix("/dev/") == Some(listed)
 }
 
-/// The real serial ports of this machine.
+/// The real serial ports and USB printers of this machine.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemPorts;
 
@@ -208,7 +211,17 @@ fn open_usb_printer(
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The interface path is looked up from the listing by the listed name, so only a printer the
+/// system reports can be opened.
+#[cfg(windows)]
+fn open_usb_printer(
+    info: &PortInfo,
+    settings: &SerialSettings,
+) -> Result<Box<dyn RawPort + Send>, OpenError> {
+    super::usb_windows::open_usb_printer(&info.name, settings.write_timeout())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn open_usb_printer(
     _info: &PortInfo,
     _settings: &SerialSettings,
@@ -425,23 +438,28 @@ fn list_serial_ports() -> Vec<PortInfo> {
 
 #[cfg(not(target_os = "linux"))]
 fn list_system_ports() -> Vec<PortInfo> {
-    let Ok(ports) = serialport::available_ports() else {
-        return Vec::new();
-    };
-    ports
-        .iter()
-        .map(|info| {
-            let (description, vendor_id, product_id, serial_number) = crate_identity(info);
-            PortInfo {
-                name: short_name(&info.port_name).to_string(),
-                description,
-                vendor_id,
-                product_id,
-                serial_number,
-                connection: Connection::Serial,
-            }
-        })
-        .collect()
+    let ports = serialport::available_ports().unwrap_or_default();
+    let serial = ports.iter().map(|info| {
+        let (description, vendor_id, product_id, serial_number) = crate_identity(info);
+        PortInfo {
+            name: short_name(&info.port_name).to_string(),
+            description,
+            vendor_id,
+            product_id,
+            serial_number,
+            connection: Connection::Serial,
+        }
+    });
+    #[cfg(windows)]
+    {
+        serial
+            .chain(super::usb_windows::list_usb_printers())
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        serial.collect()
+    }
 }
 
 #[cfg(target_os = "linux")]
