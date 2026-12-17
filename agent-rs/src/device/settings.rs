@@ -47,8 +47,9 @@ pub struct SerialSettings {
     /// Whether to keep retrying after the device disappears.
     pub auto_reconnect: bool,
     pub reconnect_delay_seconds: u32,
-    /// How long one write may take before the job is failed. Without it a wedged printer would
-    /// hold its worker forever.
+    /// How long a write may stall before the job is failed. Without it a wedged printer would
+    /// hold its worker forever. On Linux it is the longest stretch with no progress, on Windows
+    /// the longest one chunk may take.
     pub write_timeout_ms: u32,
 }
 
@@ -58,7 +59,7 @@ impl SerialSettings {
         Duration::from_secs(u64::from(self.reconnect_delay_seconds))
     }
 
-    /// How long one write may take.
+    /// How long a write may stall, as [`SerialSettings::write_timeout_ms`] describes.
     pub fn write_timeout(&self) -> Duration {
         Duration::from_millis(u64::from(self.write_timeout_ms))
     }

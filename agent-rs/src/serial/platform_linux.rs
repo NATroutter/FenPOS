@@ -121,8 +121,8 @@ pub struct FdQueue<'fd> {
 }
 
 impl<'fd> FdQueue<'fd> {
-    /// `fd` must be nonblocking (see [`set_nonblocking`]), or a write can block past the
-    /// deadline.
+    /// `fd` must be nonblocking (see [`set_nonblocking`]), or a write can block past the write
+    /// timeout.
     pub fn new(fd: BorrowedFd<'fd>) -> FdQueue<'fd> {
         FdQueue { fd }
     }

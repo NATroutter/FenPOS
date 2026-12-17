@@ -1,8 +1,8 @@
-//! A chunk counts as written only once it has left the port, and never takes longer than the
-//! write timeout.
+//! A chunk counts as written only once it has left the port, and fails only after the port has
+//! made no progress for a whole write timeout.
 //!
-//! The scripted queue pins the accounting: the drain wait, the deadline, what is reported sent
-//! and what is discarded. On Linux a pseudo terminal pair then shows the same code on a real
+//! The scripted queue pins the accounting: the drain wait, the inactivity deadline and how
+//! progress resets it, what is reported sent and what is discarded. On Linux a pseudo terminal pair then shows the same code on a real
 //! kernel: backpressure through EAGAIN, the deadline holding while the reader stalls, and a hung
 //! up peer reported as a lost device.
 
@@ -114,6 +114,51 @@ fn a_queue_that_stops_draining_reports_only_what_was_sent_and_discards_the_rest(
     assert!(port.discarded);
     assert!(elapsed >= Duration::from_millis(200), "{elapsed:?}");
     assert!(elapsed < Duration::from_millis(600), "{elapsed:?}");
+}
+
+#[test]
+fn a_slow_but_steady_drain_outlasting_the_timeout_succeeds() {
+    // Ten bytes leave per check, so draining takes a hundred checks, far past the timeout.
+    let mut port = ScriptedQueue::new(&[1000], 10);
+    let timeout = Duration::from_millis(50);
+    let started = Instant::now();
+
+    assert_eq!(write_within(&mut port, &[0; 1000], timeout).unwrap(), 1000);
+
+    assert!(started.elapsed() > timeout * 3, "{:?}", started.elapsed());
+    assert!(!port.discarded);
+}
+
+#[test]
+fn a_port_accepting_slowly_but_steadily_outlasting_the_timeout_succeeds() {
+    // Ten bytes at a time with a wait between, a hundred times over.
+    let room: Vec<usize> = (0..100).flat_map(|_| [10, 0]).collect();
+    let mut port = ScriptedQueue::new(&room, 1000);
+    let timeout = Duration::from_millis(50);
+    let started = Instant::now();
+
+    assert_eq!(write_within(&mut port, &[0; 1000], timeout).unwrap(), 1000);
+
+    assert!(started.elapsed() > timeout * 3, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_drain_that_stops_fails_one_timeout_after_the_last_progress() {
+    // 700 bytes leave ten at a time, which takes at least 350 ms, then the printer stops.
+    let mut port = ScriptedQueue::new(&[1000], 10);
+    port.sendable = 700;
+    let timeout = Duration::from_millis(200);
+    let started = Instant::now();
+
+    let sent = write_within(&mut port, &[0; 1000], timeout).unwrap();
+
+    let elapsed = started.elapsed();
+    assert_eq!(sent, 700);
+    assert!(port.discarded);
+    // At least the 350 ms of draining plus one full timeout of silence. A deadline counted from
+    // the start would have failed at 200 ms with fewer bytes sent.
+    assert!(elapsed >= Duration::from_millis(540), "{elapsed:?}");
+    assert!(elapsed < Duration::from_millis(2500), "{elapsed:?}");
 }
 
 #[test]

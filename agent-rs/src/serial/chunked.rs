@@ -1,11 +1,13 @@
-//! Writes a payload in bounded pieces, so a port's write timeout bounds one piece rather than the
-//! whole job.
+//! Writes a payload in bounded pieces, so a port's write timeout applies to one piece at a time
+//! rather than to the whole job.
 
 use std::error::Error;
 use std::fmt;
 use std::io;
 
-/// Small enough that a slow serial link finishes one chunk well inside the minimum timeout.
+/// The size of one piece. On Linux the write timeout measures inactivity, so the size does not
+/// limit how slow a link can be. On Windows the port's timeout covers one piece as a whole, and
+/// at 9600 baud this many bytes take about 4.3 seconds to send.
 pub const CHUNK_BYTES: usize = 4096;
 
 /// The device stopped accepting data for a reason other than a timeout, which means it is gone.

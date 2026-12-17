@@ -155,8 +155,9 @@ impl PortProvider for SystemPorts {
 }
 
 /// On Linux every chunk is written through a nonblocking descriptor and drained out of the
-/// kernel's output queue within the write timeout, so a write counts only once its bytes have
-/// left the port.
+/// kernel's output queue, so a write counts only once its bytes have left the port. The write
+/// timeout bounds how long the port may go without progress, not the whole chunk, so a slow
+/// link still finishes.
 #[cfg(target_os = "linux")]
 fn native_port(
     port: serialport::TTYPort,
@@ -191,8 +192,8 @@ impl RawPort for DrainedPort {
     }
 }
 
-/// On Windows the write timeout is the port's own: a write that runs out of time returns the
-/// count that went out, and the driver sends nothing more of it. Nothing is flushed afterwards,
+/// On Windows the write timeout is the port's own and bounds each chunk as a whole: a write that
+/// runs out of time returns the count that went out, and the driver sends nothing more of it. Nothing is flushed afterwards,
 /// which is how these ports have always been written.
 #[cfg(not(target_os = "linux"))]
 fn native_port<P: io::Write + Send + 'static>(
