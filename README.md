@@ -232,6 +232,11 @@ harmless, since codes are single-use and consumed when redeemed.
 > agent's credential, and over plain HTTP anyone on the path can read it. There is no flag to
 > turn this off.
 
+**The console in Docker** needs a terminal. Give the agent's service `stdin_open: true` and
+`tty: true`, or start it with `docker run -it`. Reach the console with
+`docker attach <container>` and leave it with Ctrl-P, then Ctrl-Q. Ctrl-C at the prompt only
+clears the line, so it does not stop the agent.
+
 Once paired, add a printer under **Devices** (the serial port is chosen from a list the agent
 scans, not typed) and print a test page from its card.
 
@@ -320,7 +325,11 @@ password hash does not depend on it). The agent's `data/` holds only its identit
 it, unpair and pair again with a fresh code.
 
 The Rust agent renames an existing Java agent's `data/agent.db` to `agent.db.migrated` on its first
-start. To roll back, rename `data/agent.db.migrated` to `agent.db` and run the Java image.
+start. To roll back, pin the last Java image, `image: ghcr.io/natroutter/fenpos-agent:1.0.0`,
+rename `data/agent.db.migrated` back to `agent.db`, and delete `data/identity.json`. This works
+only if the agent was not unpaired while it ran the Rust image, because unpairing scrubs the old
+file. Upgrading again later migrates `agent.db` again, so the Rust agent picks up whatever identity
+the Java agent last held.
 
 Upgrades apply their own migrations at container start:
 
