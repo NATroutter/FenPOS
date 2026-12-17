@@ -74,7 +74,6 @@ export default async function DevicesPage() {
 						settings: {
 							name: device.name,
 							port: device.port,
-							connection: device.connection as Connection,
 							baudRate: device.baudRate,
 							dataBits: device.dataBits,
 							stopBits: device.stopBits,
@@ -82,6 +81,7 @@ export default async function DevicesPage() {
 							// written only through the device service, which validates them against the same
 							// closed sets, and a row that somehow held anything else would be refused by the
 							// config push long before it reached a printer.
+							connection: device.connection as Connection,
 							parity: device.parity as Parity,
 							flowControl: device.flowControl as FlowControl,
 							writeTimeoutMs: device.writeTimeoutMs,
