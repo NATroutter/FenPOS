@@ -4,12 +4,20 @@
 //! The panel offers more: MARK and SPACE parity, and XON/XOFF in each direction on its own.
 //! Linux has a single combined RTS/CTS setting and no DSR/DTR flow control at all.
 
+use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::time::Duration;
 
-use nix::sys::termios::{ControlFlags, InputFlags, SetArg, tcgetattr, tcsetattr};
+use nix::errno::Errno;
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::sys::termios::{
+    ControlFlags, FlushArg, InputFlags, SetArg, tcflush, tcgetattr, tcsetattr,
+};
 
 use crate::device::settings::SerialSettings;
 use crate::enums::{FlowControl, Parity};
+use crate::serial::bounded::OutputQueue;
 
 /// Shown to the operator when a device asks for DSR or DTR flow control on Linux.
 pub const DSR_DTR_UNAVAILABLE: &str = "DSR/DTR flow control is only available on Windows";
@@ -97,6 +105,70 @@ pub fn verify(
         ));
     }
     Ok(())
+}
+
+/// Makes writes to `fd` return at once instead of blocking, so [`FdQueue`] can bound them.
+pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
+    let flags = fcntl(fd, FcntlArg::F_GETFL).map_err(io::Error::from)?;
+    let flags = OFlag::from_bits_retain(flags) | OFlag::O_NONBLOCK;
+    fcntl(fd, FcntlArg::F_SETFL(flags)).map_err(io::Error::from)?;
+    Ok(())
+}
+
+/// A nonblocking tty descriptor as an [`OutputQueue`].
+pub struct FdQueue<'fd> {
+    fd: BorrowedFd<'fd>,
+}
+
+impl<'fd> FdQueue<'fd> {
+    /// `fd` must be nonblocking (see [`set_nonblocking`]), or a write can block past the
+    /// deadline.
+    pub fn new(fd: BorrowedFd<'fd>) -> FdQueue<'fd> {
+        FdQueue { fd }
+    }
+}
+
+impl OutputQueue for FdQueue<'_> {
+    fn try_write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        nix::unistd::write(self.fd, buf).map_err(io::Error::from)
+    }
+
+    fn wait_writable(&mut self, timeout: Duration) -> io::Result<()> {
+        // Rounded up, so a wait shorter than a millisecond still sleeps instead of spinning. A
+        // longer wait than the cap just returns early and the caller waits again.
+        let millis = timeout
+            .as_micros()
+            .div_ceil(1000)
+            .clamp(1, u128::from(u16::MAX)) as u16;
+        let mut fds = [PollFd::new(self.fd, PollFlags::POLLOUT)];
+        match poll(&mut fds, PollTimeout::from(millis)) {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(e) => return Err(io::Error::from(e)),
+        }
+        let hung_up = PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL;
+        if fds[0]
+            .revents()
+            .is_some_and(|events| events.intersects(hung_up))
+        {
+            return Err(io::Error::from_raw_os_error(Errno::EIO as i32));
+        }
+        Ok(())
+    }
+
+    fn queued(&mut self) -> io::Result<usize> {
+        let mut queued: nix::libc::c_int = 0;
+        // SAFETY: TIOCOUTQ writes one int through the pointer, which points at a live local.
+        let result =
+            unsafe { nix::libc::ioctl(self.fd.as_raw_fd(), nix::libc::TIOCOUTQ, &mut queued) };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(usize::try_from(queued).unwrap_or(0))
+    }
+
+    fn discard_queued(&mut self) -> io::Result<()> {
+        tcflush(self.fd, FlushArg::TCOFLUSH).map_err(io::Error::from)
+    }
 }
 
 /// Refuses settings Linux can never apply, before anything is opened.

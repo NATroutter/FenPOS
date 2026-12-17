@@ -1,5 +1,6 @@
 //! The path from a finished payload to a printer.
 
+pub mod bounded;
 pub mod chunked;
 pub mod handler;
 pub mod manager;

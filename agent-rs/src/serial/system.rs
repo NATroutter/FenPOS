@@ -150,12 +150,62 @@ impl PortProvider for SystemPorts {
 
         // Dropping the port on failure closes it again.
         platform::apply(&port, settings).map_err(OpenError::Unsupported)?;
-        Ok(Box::new(NativePort(port)))
+        native_port(port, settings)
     }
 }
 
+/// On Linux every chunk is written through a nonblocking descriptor and drained out of the
+/// kernel's output queue within the write timeout, so a write counts only once its bytes have
+/// left the port.
+#[cfg(target_os = "linux")]
+fn native_port(
+    port: serialport::TTYPort,
+    settings: &SerialSettings,
+) -> Result<Box<dyn RawPort + Send>, OpenError> {
+    use std::os::fd::{AsRawFd, BorrowedFd};
+
+    // SAFETY: the descriptor belongs to `port`, which is alive for this whole call.
+    let fd = unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) };
+    platform::set_nonblocking(fd)
+        .map_err(|e| OpenError::Busy(format!("Could not make the port nonblocking: {e}")))?;
+    Ok(Box::new(DrainedPort {
+        port,
+        timeout: settings.write_timeout(),
+    }))
+}
+
+#[cfg(target_os = "linux")]
+struct DrainedPort {
+    port: serialport::TTYPort,
+    timeout: std::time::Duration,
+}
+
+#[cfg(target_os = "linux")]
+impl RawPort for DrainedPort {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        use std::os::fd::{AsRawFd, BorrowedFd};
+
+        // SAFETY: the descriptor belongs to `self.port`, which outlives this call.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.port.as_raw_fd()) };
+        super::bounded::write_within(&mut platform::FdQueue::new(fd), buf, self.timeout)
+    }
+}
+
+/// On Windows the write timeout is the port's own: a write that runs out of time returns the
+/// count that went out, and the driver sends nothing more of it. Nothing is flushed afterwards,
+/// which is how these ports have always been written.
+#[cfg(not(target_os = "linux"))]
+fn native_port<P: io::Write + Send + 'static>(
+    port: P,
+    _settings: &SerialSettings,
+) -> Result<Box<dyn RawPort + Send>, OpenError> {
+    Ok(Box::new(NativePort(port)))
+}
+
+#[cfg(not(target_os = "linux"))]
 struct NativePort<P>(P);
 
+#[cfg(not(target_os = "linux"))]
 impl<P: io::Write> RawPort for NativePort<P> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0.write(buf)
