@@ -310,7 +310,7 @@ describe("the Device test page example", () => {
 
 	it("names the image the agent bundles", () => {
 		// The name is a constant on both sides, `bundled::NAME` there and `BUNDLED_LOGO`
-		// here — so it is not among the literals above and has to be matched through its
+		// here, so it is not among the literals above and has to be matched through its
 		// declaration. The example is checked separately for actually using it.
 		expect(MARKUP_TOOL).toContain(`const BUNDLED_LOGO = "${rustConstant(BUNDLED_IMAGES, "NAME")}"`);
 		expect(EXAMPLE).toMatch(/<image>\$\{BUNDLED_LOGO\}<\/image>/);

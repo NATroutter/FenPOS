@@ -35,7 +35,9 @@ const ENUMS_SOURCE = fileURLToPath(new URL("../../../../agent/src/enums.rs", imp
  * @returns the wire names in declaration order
  */
 function rustEnumWireNames(enumName: string): string[] {
-	const source = readFileSync(ENUMS_SOURCE, "utf8").replace(/\/\/.*$/gm, "");
+	const source = readFileSync(ENUMS_SOURCE, "utf8")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\/\/.*$/gm, "");
 
 	const declaration = source.match(new RegExp(`wire_enum!\\(\\s*${enumName}\\s*\\{([^}]*)\\}\\s*\\)`));
 	if (!declaration) {

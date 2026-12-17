@@ -439,7 +439,9 @@ interface RestatedBound {
  * @param parameterName the parameter name that function's `require_bounded_int` calls use
  */
 function rustRestatedBounds(functionName: string, parameterName: string): Record<string, RestatedBound> {
-	const source = readFileSync(FRAME_CODEC, "utf8").replace(/\/\/.*$/gm, "");
+	const source = readFileSync(FRAME_CODEC, "utf8")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\/\/.*$/gm, "");
 
 	const signature = source.search(new RegExp(`\\bfn ${functionName}\\(`));
 	if (signature === -1) {
@@ -477,30 +479,32 @@ function rustRestatedBounds(functionName: string, parameterName: string): Record
 }
 
 describe("job settings bounds match read_jobs in the agent's codec", () => {
-	const javaBounds = rustRestatedBounds("read_jobs", "jobs");
+	const agentBounds = rustRestatedBounds("read_jobs", "jobs");
 	const tsFields = jobSettingsSchema.shape;
 
 	it("restates exactly the three fields jobSettingsSchema declares", () => {
-		expect(Object.keys(javaBounds).sort()).toEqual(Object.keys(tsFields).sort());
+		expect(Object.keys(agentBounds).sort()).toEqual(Object.keys(tsFields).sort());
 	});
 
-	it.each(Object.keys(tsFields))("%s's bounds match between the schema and FrameCodec", (field) => {
+	it.each(Object.keys(tsFields))("%s's bounds match between the schema and the agent's codec", (field) => {
 		const tsField = tsFields[field as keyof typeof tsFields];
-		const javaBound = javaBounds[field];
+		const agentBound = agentBounds[field];
 
-		expect(javaBound, `FrameCodec.readJobSettings does not restate "${field}"`).toBeDefined();
-		expect(javaBound.min, `min for "${field}": schema says ${tsField.minValue}, FrameCodec says ${javaBound.min}`).toBe(
-			tsField.minValue,
-		);
-		expect(javaBound.max, `max for "${field}": schema says ${tsField.maxValue}, FrameCodec says ${javaBound.max}`).toBe(
-			tsField.maxValue,
-		);
+		expect(agentBound, `read_jobs in agent/src/link/codec.rs does not restate "${field}"`).toBeDefined();
+		expect(
+			agentBound.min,
+			`min for "${field}": schema says ${tsField.minValue}, the codec says ${agentBound.min}`,
+		).toBe(tsField.minValue);
+		expect(
+			agentBound.max,
+			`max for "${field}": schema says ${tsField.maxValue}, the codec says ${agentBound.max}`,
+		).toBe(tsField.maxValue);
 	});
 
 	it("parses the known method correctly, so an empty result cannot pass silently", () => {
 		// Without this, a regex that matched nothing would make the checks above vacuously pass
 		// against an equally empty set.
-		expect(javaBounds).toEqual({
+		expect(agentBounds).toEqual({
 			retentionMinutes: { min: 1, max: 40_320 },
 			maxRecords: { min: 100, max: 1_000_000 },
 			shutdownGraceSeconds: { min: 1, max: 300 },
@@ -513,30 +517,32 @@ describe("job settings bounds match read_jobs in the agent's codec", () => {
  * and is the same parity check as above, applied to the three settings that ride the same frame.
  */
 describe("agent settings bounds match read_agent in the agent's codec", () => {
-	const javaBounds = rustRestatedBounds("read_agent", "agent");
+	const agentBounds = rustRestatedBounds("read_agent", "agent");
 	const tsFields = agentSettingsSchema.shape;
 
 	it("restates exactly the three fields agentSettingsSchema declares", () => {
-		expect(Object.keys(javaBounds).sort()).toEqual(Object.keys(tsFields).sort());
+		expect(Object.keys(agentBounds).sort()).toEqual(Object.keys(tsFields).sort());
 	});
 
-	it.each(Object.keys(tsFields))("%s's bounds match between the schema and FrameCodec", (field) => {
+	it.each(Object.keys(tsFields))("%s's bounds match between the schema and the agent's codec", (field) => {
 		const tsField = tsFields[field as keyof typeof tsFields];
-		const javaBound = javaBounds[field];
+		const agentBound = agentBounds[field];
 
-		expect(javaBound, `FrameCodec.readAgentSettings does not restate "${field}"`).toBeDefined();
-		expect(javaBound.min, `min for "${field}": schema says ${tsField.minValue}, FrameCodec says ${javaBound.min}`).toBe(
-			tsField.minValue,
-		);
-		expect(javaBound.max, `max for "${field}": schema says ${tsField.maxValue}, FrameCodec says ${javaBound.max}`).toBe(
-			tsField.maxValue,
-		);
+		expect(agentBound, `read_agent in agent/src/link/codec.rs does not restate "${field}"`).toBeDefined();
+		expect(
+			agentBound.min,
+			`min for "${field}": schema says ${tsField.minValue}, the codec says ${agentBound.min}`,
+		).toBe(tsField.minValue);
+		expect(
+			agentBound.max,
+			`max for "${field}": schema says ${tsField.maxValue}, the codec says ${agentBound.max}`,
+		).toBe(tsField.maxValue);
 	});
 
 	it("parses the known method correctly, so an empty result cannot pass silently", () => {
 		// Without this, a regex that matched nothing would make the checks above vacuously pass
 		// against an equally empty set.
-		expect(javaBounds).toEqual({
+		expect(agentBounds).toEqual({
 			statusIntervalSeconds: { min: 5, max: 300 },
 			evictionIntervalSeconds: { min: 10, max: 3_600 },
 			queuePollMs: { min: 20, max: 2_000 },

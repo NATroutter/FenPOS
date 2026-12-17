@@ -36,7 +36,9 @@ const MODEL = fileURLToPath(new URL("../../../../agent/src/markup/model.rs", imp
  * there, including one derived from another bound.
  */
 function agentBound(name: string, file: string = CODEC): number {
-	const source = readFileSync(file, "utf8").replace(/\/\/.*$/gm, "");
+	const source = readFileSync(file, "utf8")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\/\/.*$/gm, "");
 	const declaration = source.match(new RegExp(`const ${name}: (?:usize|u32|i32|u64)\\s*=\\s*([^;]+);`));
 	if (!declaration) {
 		throw new Error(`${name} is not declared in ${file}, or its declaration changed shape`);
