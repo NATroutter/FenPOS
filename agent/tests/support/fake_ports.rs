@@ -31,6 +31,7 @@ pub enum WriteMode {
 struct State {
     ports: Vec<PortInfo>,
     open_failure: Option<OpenError>,
+    open_warning: Option<String>,
     opened: Vec<String>,
     list_calls: usize,
     mode: WriteMode,
@@ -53,6 +54,7 @@ impl FakePorts {
             state: Mutex::new(State {
                 ports,
                 open_failure: None,
+                open_warning: None,
                 opened: Vec::new(),
                 list_calls: 0,
                 mode: WriteMode::Accept,
@@ -72,6 +74,12 @@ impl FakePorts {
     /// Makes every later `open` fail this way. `None` lets opens succeed again.
     pub fn fail_open(&self, failure: Option<OpenError>) {
         self.lock().open_failure = failure;
+    }
+
+    /// Makes every later port open with this warning, the way a driver that dropped a flow-control
+    /// setting is reported. `None` opens them without one again.
+    pub fn warn_on_open(&self, warning: Option<String>) {
+        self.lock().open_warning = warning;
     }
 
     pub fn set_write_mode(&self, mode: WriteMode) {
@@ -159,15 +167,21 @@ impl PortProvider for FakePorts {
         }
         Ok(Box::new(FakeRawPort {
             ports: self.me.clone(),
+            warning: state.open_warning.clone(),
         }))
     }
 }
 
 struct FakeRawPort {
     ports: Weak<FakePorts>,
+    warning: Option<String>,
 }
 
 impl RawPort for FakeRawPort {
+    fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
+    }
+
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let Some(ports) = self.ports.upgrade() else {
             return Err(io::Error::other("provider dropped"));

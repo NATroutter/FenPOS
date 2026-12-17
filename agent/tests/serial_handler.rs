@@ -16,7 +16,7 @@ use support::fake_ports::{
     FakePorts, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
 };
 
-const DSR_DTR_ON_LINUX: &str = "DSR/DTR flow control is only available on Windows";
+const MARK_UNSUPPORTED: &str = "MARK parity is not supported by this port's driver";
 
 fn handler(
     ports: &Arc<FakePorts>,
@@ -263,7 +263,7 @@ fn without_a_serial_number_the_vendor_and_product_must_match() {
 #[test]
 fn a_setting_the_platform_cannot_apply_fails_without_retrying() {
     let ports = FakePorts::new(vec![usb_port("ttyUSB0", Some("A1"))]);
-    ports.fail_open(Some(OpenError::Unsupported(DSR_DTR_ON_LINUX.to_string())));
+    ports.fail_open(Some(OpenError::Unsupported(MARK_UNSUPPORTED.to_string())));
     let mut settings = serial_settings("ttyUSB0");
     settings.auto_reconnect = true;
     let (reporter, reported) = recording_reporter();
@@ -274,12 +274,61 @@ fn a_setting_the_platform_cannot_apply_fails_without_retrying() {
     handler.start_reconnect_loop();
 
     assert!(!handler.is_reconnecting());
-    assert_eq!(handler.last_failure().as_deref(), Some(DSR_DTR_ON_LINUX));
+    assert_eq!(handler.last_failure().as_deref(), Some(MARK_UNSUPPORTED));
     let reported = reported.lock().unwrap().clone();
     assert_eq!(reported.len(), 1);
     assert_eq!(reported[0].level, LogLevel::Warn);
     assert_eq!(reported[0].device.as_deref(), Some("kitchen"));
-    assert_eq!(reported[0].message, DSR_DTR_ON_LINUX);
+    assert_eq!(reported[0].message, MARK_UNSUPPORTED);
+}
+
+/// A flow-control setting the driver quietly dropped is worth telling the operator about, but the
+/// printer still works without it, so the port stays open.
+#[test]
+fn a_flow_control_setting_the_driver_dropped_is_reported_and_the_port_connects() {
+    const DROPPED: &str = "RTS flow control is not supported by this port's driver, so this printer may run without flow control";
+    let ports = FakePorts::new(vec![usb_port("COM3", Some("A1"))]);
+    ports.warn_on_open(Some(DROPPED.to_string()));
+    let (reporter, reported) = recording_reporter();
+    let provider: Arc<dyn PortProvider> = ports.clone();
+    let handler = SerialHandler::new(
+        "kitchen".to_string(),
+        serial_settings("COM3"),
+        provider,
+        reporter,
+    );
+
+    assert_eq!(handler.connect(), ConnectionStatus::Connected);
+
+    assert_eq!(handler.last_failure(), None);
+    let reported = reported.lock().unwrap().clone();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].level, LogLevel::Warn);
+    assert_eq!(reported[0].device.as_deref(), Some("kitchen"));
+    assert_eq!(reported[0].message, DROPPED);
+    handler.write(b"x").unwrap();
+}
+
+/// A port that opened but whose settings could not be applied, for a reason unrelated to the
+/// settings, keeps being retried.
+#[test]
+fn a_port_whose_settings_failed_to_apply_keeps_retrying() {
+    let ports = FakePorts::new(vec![usb_port("COM3", Some("A1"))]);
+    ports.fail_open(Some(OpenError::Busy(
+        "Could not apply the port settings: I/O error".to_string(),
+    )));
+    let mut settings = serial_settings("COM3");
+    settings.auto_reconnect = true;
+    let handler = handler(&ports, settings);
+
+    assert_eq!(handler.connect(), ConnectionStatus::FailedToConnect);
+    handler.start_reconnect_loop();
+    assert!(handler.is_reconnecting());
+
+    ports.fail_open(None);
+    assert!(eventually(Duration::from_secs(4), || handler.status()
+        == ConnectionStatus::Connected));
+    handler.shutdown();
 }
 
 #[test]

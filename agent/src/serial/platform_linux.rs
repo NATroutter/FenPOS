@@ -2,7 +2,8 @@
 //!
 //! The crate offers only none, odd and even parity and one hardware and one software flow mode.
 //! The panel offers more: MARK and SPACE parity, and XON/XOFF in each direction on its own.
-//! Linux has a single combined RTS/CTS setting and no DSR/DTR flow control at all.
+//! Linux has a single combined RTS/CTS setting and no DSR/DTR flow control at all, so a device
+//! set to DSR or DTR runs with no flow control and DTR held high.
 
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -18,9 +19,11 @@ use nix::sys::termios::{
 use crate::device::settings::SerialSettings;
 use crate::enums::{FlowControl, Parity};
 use crate::serial::bounded::OutputQueue;
+use crate::serial::system::ApplyError;
 
-/// Shown to the operator when a device asks for DSR or DTR flow control on Linux.
-pub const DSR_DTR_UNAVAILABLE: &str = "DSR/DTR flow control is only available on Windows";
+/// Told to the operator when a device asks for DSR or DTR flow control on Linux.
+pub const DSR_DTR_NOTICE: &str =
+    "DSR/DTR flow control is not available on Linux, so this printer runs without flow control";
 
 /// The termios flags one set of panel settings turns on and off.
 ///
@@ -44,8 +47,8 @@ const SOFTWARE_FLOW_FLAGS: InputFlags = InputFlags::IXON
 
 /// Works out the termios flags for `parity` and `flow`.
 ///
-/// Fails with [`DSR_DTR_UNAVAILABLE`] for DSR or DTR flow control, which Linux cannot do.
-pub fn termios_plan(parity: Parity, flow: FlowControl) -> Result<TermiosPlan, String> {
+/// DSR and DTR flow control, which Linux cannot do, turn every flow flag off.
+pub fn termios_plan(parity: Parity, flow: FlowControl) -> TermiosPlan {
     let parity_set = match parity {
         Parity::None => ControlFlags::empty(),
         Parity::Odd => ControlFlags::PARENB | ControlFlags::PARODD,
@@ -56,42 +59,67 @@ pub fn termios_plan(parity: Parity, flow: FlowControl) -> Result<TermiosPlan, St
         Parity::Space => ControlFlags::PARENB | ControlFlags::CMSPAR,
     };
     let (flow_cflag, flow_iflag) = match flow {
-        FlowControl::None => (ControlFlags::empty(), InputFlags::empty()),
+        FlowControl::None | FlowControl::Dsr | FlowControl::Dtr => {
+            (ControlFlags::empty(), InputFlags::empty())
+        }
         // Linux drives RTS and watches CTS together, so either panel choice means both.
         FlowControl::Rts | FlowControl::Cts => (ControlFlags::CRTSCTS, InputFlags::empty()),
         // IXOFF makes this side send XOFF when its input fills up. IXON makes it pause output
         // when the printer sends XOFF.
         FlowControl::XonxoffIn => (ControlFlags::empty(), InputFlags::IXOFF),
         FlowControl::XonxoffOut => (ControlFlags::empty(), InputFlags::IXON),
-        FlowControl::Dsr | FlowControl::Dtr => return Err(DSR_DTR_UNAVAILABLE.to_string()),
     };
     let cflag_set = parity_set | flow_cflag;
     let iflag_set = flow_iflag;
-    Ok(TermiosPlan {
+    TermiosPlan {
         cflag_set,
         cflag_clear: (PARITY_FLAGS | ControlFlags::CRTSCTS) - cflag_set,
         iflag_set,
         iflag_clear: SOFTWARE_FLOW_FLAGS - iflag_set,
-    })
+    }
 }
 
-/// Whether the plan's flags are what the port now holds, given the flags read back from it.
+/// What the operator should know about running `settings` on Linux.
+pub fn notice(settings: &SerialSettings) -> Option<&'static str> {
+    matches!(settings.flow_control, FlowControl::Dsr | FlowControl::Dtr).then_some(DSR_DTR_NOTICE)
+}
+
+/// Checks the flags read back from the port against the plan and the settings.
 ///
-/// Some USB serial drivers silently drop CMSPAR or CRTSCTS instead of refusing them. Printing
-/// would then go out with the wrong parity or no flow control, so a dropped flag fails the
-/// connection with a message naming the setting.
+/// Some USB serial drivers silently drop CMSPAR or CRTSCTS, or a data size, instead of refusing
+/// them. Bytes framed differently from what the printer expects come out as garbage, so changed
+/// parity, data bits or stop bits fail the connection with a message naming the setting. A
+/// printer still works without flow control, so a dropped flow flag only returns a warning to
+/// pass on, and the port opens anyway.
 pub fn verify(
     plan: &TermiosPlan,
     applied_cflag: ControlFlags,
     applied_iflag: InputFlags,
-    parity: Parity,
-    flow: FlowControl,
-) -> Result<(), String> {
+    settings: &SerialSettings,
+) -> Result<Option<String>, String> {
     let parity_held = applied_cflag & PARITY_FLAGS == plan.cflag_set & PARITY_FLAGS;
     if !parity_held {
         return Err(format!(
             "{} parity is not supported by this port's driver",
-            parity.wire()
+            settings.parity.wire()
+        ));
+    }
+    let size = match settings.data_bits {
+        5 => ControlFlags::CS5,
+        6 => ControlFlags::CS6,
+        7 => ControlFlags::CS7,
+        _ => ControlFlags::CS8,
+    };
+    if applied_cflag & ControlFlags::CSIZE != size {
+        return Err(format!(
+            "{} data bits are not supported by this port's driver",
+            settings.data_bits
+        ));
+    }
+    if applied_cflag.contains(ControlFlags::CSTOPB) != (settings.stop_bits == 2) {
+        return Err(format!(
+            "{} stop bits are not supported by this port's driver",
+            settings.stop_bits
         ));
     }
     let hardware_held =
@@ -99,12 +127,12 @@ pub fn verify(
     let software_held = applied_iflag & (InputFlags::IXON | InputFlags::IXOFF)
         == plan.iflag_set & (InputFlags::IXON | InputFlags::IXOFF);
     if !hardware_held || !software_held {
-        return Err(format!(
-            "{} flow control is not supported by this port's driver",
-            flow.wire()
-        ));
+        return Ok(Some(format!(
+            "{} flow control is not supported by this port's driver, so this printer may run without flow control",
+            settings.flow_control.wire()
+        )));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Makes writes to `fd` return at once instead of blocking, so [`FdQueue`] can bound them.
@@ -171,33 +199,31 @@ impl OutputQueue for FdQueue<'_> {
     }
 }
 
-/// Refuses settings Linux can never apply, before anything is opened.
-pub fn check(settings: &SerialSettings) -> Result<(), String> {
-    termios_plan(settings.parity, settings.flow_control).map(|_| ())
+/// Linux can set up every panel setting, so nothing is refused before opening.
+pub fn check(_settings: &SerialSettings) -> Result<(), String> {
+    Ok(())
 }
 
 /// Writes the plan for `settings` to the open port, then reads it back to make sure the driver
-/// kept it.
-pub fn apply(port: &impl AsRawFd, settings: &SerialSettings) -> Result<(), String> {
-    let plan = termios_plan(settings.parity, settings.flow_control)?;
+/// kept it. Returns a warning for a flow-control setting the driver dropped.
+///
+/// A failed system call is [`ApplyError::Failed`], because it says nothing about whether the port
+/// can carry the settings and the next attempt may well succeed.
+pub fn apply(port: &impl AsRawFd, settings: &SerialSettings) -> Result<Option<String>, ApplyError> {
+    let plan = termios_plan(settings.parity, settings.flow_control);
     // SAFETY: the descriptor belongs to `port`, which outlives this borrow because the borrow
     // never leaves this function.
     let fd = unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) };
-    let mut termios =
-        tcgetattr(fd).map_err(|e| format!("Could not read the port settings: {e}"))?;
+    let mut termios = tcgetattr(fd)
+        .map_err(|e| ApplyError::Failed(format!("Could not read the port settings: {e}")))?;
     termios.control_flags.remove(plan.cflag_clear);
     termios.control_flags.insert(plan.cflag_set);
     termios.input_flags.remove(plan.iflag_clear);
     termios.input_flags.insert(plan.iflag_set);
     tcsetattr(fd, SetArg::TCSANOW, &termios)
-        .map_err(|e| format!("Could not apply the port settings: {e}"))?;
-    let applied =
-        tcgetattr(fd).map_err(|e| format!("Could not read the port settings back: {e}"))?;
-    verify(
-        &plan,
-        applied.control_flags,
-        applied.input_flags,
-        settings.parity,
-        settings.flow_control,
-    )
+        .map_err(|e| ApplyError::Failed(format!("Could not apply the port settings: {e}")))?;
+    let applied = tcgetattr(fd)
+        .map_err(|e| ApplyError::Failed(format!("Could not read the port settings back: {e}")))?;
+    verify(&plan, applied.control_flags, applied.input_flags, settings)
+        .map_err(ApplyError::Unsupported)
 }

@@ -7,11 +7,11 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::device::settings::Device;
-use crate::enums::ConnectionStatus;
+use crate::enums::{ConnectionStatus, LogLevel};
 use crate::logging::{self, Reporter};
 use crate::serial::handler::SerialHandler;
 use crate::serial::port::PrinterPort;
-use crate::serial::system::PortProvider;
+use crate::serial::system::{PortProvider, notice};
 
 /// The serial handlers for the current device set.
 pub struct DeviceConnectionManager {
@@ -82,7 +82,13 @@ impl DeviceConnectionManager {
     }
 
     /// Creates a handler for a device and connects it if it is set to open on its own.
+    ///
+    /// A setting this platform runs differently from how it was configured is reported here,
+    /// once per handler, rather than on every connect, which a reconnect loop repeats.
     fn open(&self, device: &Device) -> Arc<SerialHandler> {
+        if let Some(message) = notice(&device.serial) {
+            (self.reporter)(LogLevel::Warn, Some(&device.name), message);
+        }
         let handler = SerialHandler::new(
             device.name.clone(),
             device.serial.clone(),

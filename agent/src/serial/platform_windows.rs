@@ -8,12 +8,14 @@
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Devices::Communication::{
-    DCB, EVENPARITY, GetCommState, MARKPARITY, NOPARITY, ODDPARITY, SPACEPARITY, SetCommState,
+    DCB, EVENPARITY, GetCommState, MARKPARITY, NOPARITY, ODDPARITY, ONESTOPBIT, SPACEPARITY,
+    SetCommState, TWOSTOPBITS,
 };
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE};
 
 use crate::device::settings::SerialSettings;
 use crate::enums::{FlowControl, Parity};
+use crate::serial::system::ApplyError;
 
 pub const DTR_CONTROL_DISABLE: u32 = 0;
 pub const DTR_CONTROL_ENABLE: u32 = 1;
@@ -69,8 +71,8 @@ pub struct DcbPlan {
 /// Works out the DCB fields for `parity` and `flow`.
 ///
 /// RTS handshaking also watches CTS, and DTR handshaking also watches DSR, because a handshake
-/// line is only useful with its partner and that is how these ports have always been set up. A
-/// line that is not handshaking is held high.
+/// line is only useful with its partner. A line that is not handshaking is held high, which is
+/// what a printer waiting for its host to be ready looks for.
 pub fn dcb_plan(parity: Parity, flow: FlowControl) -> DcbPlan {
     let parity_byte = match parity {
         Parity::None => NOPARITY,
@@ -166,6 +168,11 @@ pub fn check(_settings: &SerialSettings) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows can carry every panel setting, so there is nothing to tell the operator.
+pub fn notice(_settings: &SerialSettings) -> Option<&'static str> {
+    None
+}
+
 fn read_dcb(handle: HANDLE) -> Option<DCB> {
     // SAFETY: DCB is a plain C struct for which all zero bytes is a valid value.
     let mut dcb: DCB = unsafe { std::mem::zeroed() };
@@ -178,48 +185,113 @@ fn read_dcb(handle: HANDLE) -> Option<DCB> {
 }
 
 /// Writes the plan for `settings` into the open port's DCB, then reads it back to make sure the
-/// driver kept it.
-pub fn apply(port: &impl AsRawHandle, settings: &SerialSettings) -> Result<(), String> {
+/// driver kept it. Returns a warning for a flow-control setting the driver did not keep.
+///
+/// A failed system call is [`ApplyError::Failed`], because it says nothing about whether the port
+/// can carry the settings and the next attempt may well succeed.
+pub fn apply(
+    port: &impl AsRawHandle,
+    settings: &SerialSettings,
+) -> Result<Option<String>, ApplyError> {
     let plan = dcb_plan(settings.parity, settings.flow_control);
     let handle: HANDLE = port.as_raw_handle();
     let mut dcb = read_dcb(handle).ok_or_else(|| {
-        format!(
+        ApplyError::Failed(format!(
             "Could not read the port settings: {}",
             std::io::Error::last_os_error()
-        )
+        ))
     })?;
     plan.write_into(&mut dcb);
     // SAFETY: `handle` is an open comm handle and `dcb` is a valid DCB.
     if unsafe { SetCommState(handle, &dcb) } == 0 {
-        // A driver that cannot do a setting refuses the whole DCB, so name what was unusual.
-        return Err(refused(settings, &std::io::Error::last_os_error()));
+        return Err(set_failure(settings, &std::io::Error::last_os_error()));
     }
     let applied = read_dcb(handle).ok_or_else(|| {
-        format!(
+        ApplyError::Failed(format!(
             "Could not read the port settings back: {}",
             std::io::Error::last_os_error()
-        )
+        ))
     })?;
-    let held = DcbPlan::read_from(&applied);
+    verify(&applied, settings).map_err(ApplyError::Unsupported)
+}
+
+/// What a refused `SetCommState` means.
+///
+/// A driver that cannot do a setting refuses the whole DCB with `ERROR_INVALID_PARAMETER`, so that
+/// one names what was unusual and is not retried. Any other error is the device or the system
+/// failing, which a later attempt may get past.
+pub fn set_failure(settings: &SerialSettings, error: &std::io::Error) -> ApplyError {
+    if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+        ApplyError::Unsupported(format!(
+            "The port's driver refused {} parity with {} flow control: {error}",
+            settings.parity.wire(),
+            settings.flow_control.wire()
+        ))
+    } else {
+        ApplyError::Failed(format!("Could not apply the port settings: {error}"))
+    }
+}
+
+/// Checks the DCB read back from the port against `settings`.
+///
+/// Bytes framed differently from what the printer expects come out as garbage, so changed parity,
+/// data bits or stop bits are an error naming the setting. A printer still works without flow
+/// control, so a flow-control field the driver did not keep only returns a warning to pass on.
+/// Only the fields the chosen mode relies on are compared: a driver that normalises a line no
+/// handshake uses has changed nothing that matters.
+pub fn verify(applied: &DCB, settings: &SerialSettings) -> Result<Option<String>, String> {
+    let plan = dcb_plan(settings.parity, settings.flow_control);
+    let held = DcbPlan::read_from(applied);
     if held.parity != plan.parity || held.check_parity != plan.check_parity {
         return Err(format!(
             "{} parity is not supported by this port's driver",
             settings.parity.wire()
         ));
     }
-    if held != plan {
+    if applied.ByteSize != settings.data_bits {
         return Err(format!(
-            "{} flow control is not supported by this port's driver",
-            settings.flow_control.wire()
+            "{} data bits are not supported by this port's driver",
+            settings.data_bits
         ));
     }
-    Ok(())
+    let stop_bits = if settings.stop_bits == 2 {
+        TWOSTOPBITS
+    } else {
+        ONESTOPBIT
+    };
+    if applied.StopBits != stop_bits {
+        return Err(format!(
+            "{} stop bits are not supported by this port's driver",
+            settings.stop_bits
+        ));
+    }
+    if !flow_held(&plan, &held, settings.flow_control) {
+        return Ok(Some(format!(
+            "{} flow control is not supported by this port's driver, so this printer may run without flow control",
+            settings.flow_control.wire()
+        )));
+    }
+    Ok(None)
 }
 
-fn refused(settings: &SerialSettings, error: &std::io::Error) -> String {
-    format!(
-        "The port's driver refused {} parity with {} flow control: {error}",
-        settings.parity.wire(),
-        settings.flow_control.wire()
-    )
+/// Whether the fields `flow` relies on hold what the plan set.
+///
+/// Whether output waits, on a line or on XOFF, matters for every mode, including none. The
+/// handshake setting of RTS or DTR matters only to the mode that drives that line.
+fn flow_held(plan: &DcbPlan, held: &DcbPlan, flow: FlowControl) -> bool {
+    let waits_held = held.out_cts_flow == plan.out_cts_flow
+        && held.out_dsr_flow == plan.out_dsr_flow
+        && held.out_x == plan.out_x
+        && held.in_x == plan.in_x;
+    let lines_held = match flow {
+        FlowControl::Rts => held.rts_control == plan.rts_control,
+        FlowControl::Dtr => {
+            held.dtr_control == plan.dtr_control && held.dsr_sensitivity == plan.dsr_sensitivity
+        }
+        FlowControl::Dsr => held.dsr_sensitivity == plan.dsr_sensitivity,
+        FlowControl::None | FlowControl::Cts | FlowControl::XonxoffIn | FlowControl::XonxoffOut => {
+            true
+        }
+    };
+    waits_held && lines_held
 }

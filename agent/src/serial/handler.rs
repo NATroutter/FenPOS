@@ -148,8 +148,9 @@ impl SerialHandler {
     /// A handler for `device`, disconnected until [`SerialHandler::connect`] runs.
     ///
     /// Everything is logged locally. `reporter` also receives what the operator watching the
-    /// panel must act on: a setting this platform or driver cannot apply. It is expected to log
-    /// locally as well, so those lines are not logged a second time here.
+    /// panel must act on: a setting this platform or driver cannot apply, or one the driver
+    /// dropped. It is expected to log locally as well, so those lines are not logged a second time
+    /// here.
     pub fn new(
         device: String,
         settings: SerialSettings,
@@ -231,7 +232,10 @@ impl SerialHandler {
         };
 
         match self.provider.open(&listed.name, &self.settings) {
-            Ok(port) => {
+            Ok(mut port) => {
+                if let Some(warning) = port.take_warning() {
+                    (self.reporter)(LogLevel::Warn, Some(&self.device), &warning);
+                }
                 state.port = Some(port);
                 state.known_identity = Some(DeviceIdentity::of(&listed));
                 state.last_failure = None;

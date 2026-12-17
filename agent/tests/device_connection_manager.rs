@@ -192,7 +192,7 @@ fn an_absent_auto_connect_device_starts_reconnecting() {
 fn an_unsupported_setting_does_not_start_reconnecting() {
     let ports = FakePorts::new(vec![usb_port("ttyUSB0", None)]);
     ports.fail_open(Some(OpenError::Unsupported(
-        "DSR/DTR flow control is only available on Windows".to_string(),
+        "MARK parity is not supported by this port's driver".to_string(),
     )));
     let (reporter, reported) = recording_reporter();
     let provider: Arc<dyn PortProvider> = ports.clone();
@@ -210,4 +210,39 @@ fn an_unsupported_setting_does_not_start_reconnecting() {
     assert!(!connections.handler("kitchen").unwrap().is_reconnecting());
     assert_eq!(reported.lock().unwrap().len(), 1);
     connections.shutdown();
+}
+
+/// Linux has no DSR/DTR flow control. A printer configured for it still prints, without flow
+/// control, and the operator is told so once each time the port is set up.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dsr_or_dtr_device_opens_on_linux_and_says_so_once() {
+    use fenpos_agent::enums::{FlowControl, LogLevel};
+
+    const NOTICE: &str =
+        "DSR/DTR flow control is not available on Linux, so this printer runs without flow control";
+    for flow in [FlowControl::Dsr, FlowControl::Dtr] {
+        let ports = FakePorts::new(vec![usb_port("ttyUSB0", None)]);
+        let (reporter, reported) = recording_reporter();
+        let provider: Arc<dyn PortProvider> = ports.clone();
+        let connections = DeviceConnectionManager::new(provider, reporter);
+        let mut kitchen = device("kitchen", "ttyUSB0");
+        kitchen.serial.auto_connect = true;
+        kitchen.serial.flow_control = flow;
+
+        connections.apply_devices(std::slice::from_ref(&kitchen));
+        connections.apply_devices(std::slice::from_ref(&kitchen));
+
+        assert_eq!(
+            connections.status("kitchen"),
+            ConnectionStatus::Connected,
+            "{flow:?}"
+        );
+        let reported = reported.lock().unwrap().clone();
+        assert_eq!(reported.len(), 1, "{flow:?}: {reported:?}");
+        assert_eq!(reported[0].level, LogLevel::Warn);
+        assert_eq!(reported[0].device.as_deref(), Some("kitchen"));
+        assert_eq!(reported[0].message, NOTICE);
+        connections.shutdown();
+    }
 }

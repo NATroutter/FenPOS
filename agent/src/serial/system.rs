@@ -30,6 +30,37 @@ pub trait RawPort {
     /// A write that hits the port's timeout either returns a short count or fails with
     /// [`io::ErrorKind::TimedOut`]. Any other error means the device is gone.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize>;
+
+    /// A setting the driver did not keep but printing can do without, such as a flow-control
+    /// mode. Returned once, by the first call after opening, so it is reported once per open.
+    fn take_warning(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// Why the platform could not finish setting up a port that opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplyError {
+    /// The port cannot carry a configured setting. The text names it and is shown to the
+    /// operator. Retrying cannot help.
+    Unsupported(String),
+    /// A call to the system failed, which says nothing about the settings. Retrying may help.
+    Failed(String),
+}
+
+impl From<ApplyError> for OpenError {
+    fn from(error: ApplyError) -> OpenError {
+        match error {
+            ApplyError::Unsupported(reason) => OpenError::Unsupported(reason),
+            ApplyError::Failed(reason) => OpenError::Busy(reason),
+        }
+    }
+}
+
+/// What the operator should know about running `settings` on this platform, said once each time
+/// a device's port is set up. `None` when there is nothing to say.
+pub fn notice(settings: &SerialSettings) -> Option<&'static str> {
+    platform::notice(settings)
 }
 
 /// Why a listed port could not be opened.
@@ -127,8 +158,8 @@ impl PortProvider for SystemPorts {
         };
         // The crate cannot express MARK, SPACE or most flow-control modes, so it opens with the
         // nearest plain settings and the platform module then sets parity and flow control in
-        // full. A plan the platform refuses is checked first, so a port that can never carry the
-        // settings is not even opened.
+        // full. Settings the platform refuses outright are checked first, so a port that can
+        // never carry them is not even opened.
         let parity = match settings.parity {
             Parity::Odd => serialport::Parity::Odd,
             Parity::Even => serialport::Parity::Even,
@@ -149,8 +180,8 @@ impl PortProvider for SystemPorts {
             .map_err(open_error)?;
 
         // Dropping the port on failure closes it again.
-        platform::apply(&port, settings).map_err(OpenError::Unsupported)?;
-        native_port(port, settings)
+        let warning = platform::apply(&port, settings).map_err(OpenError::from)?;
+        native_port(port, settings, warning)
     }
 }
 
@@ -162,6 +193,7 @@ impl PortProvider for SystemPorts {
 fn native_port(
     port: serialport::TTYPort,
     settings: &SerialSettings,
+    warning: Option<String>,
 ) -> Result<Box<dyn RawPort + Send>, OpenError> {
     use std::os::fd::{AsRawFd, BorrowedFd};
 
@@ -172,6 +204,7 @@ fn native_port(
     Ok(Box::new(DrainedPort {
         port,
         timeout: settings.write_timeout(),
+        warning,
     }))
 }
 
@@ -179,6 +212,7 @@ fn native_port(
 struct DrainedPort {
     port: serialport::TTYPort,
     timeout: std::time::Duration,
+    warning: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
@@ -190,26 +224,38 @@ impl RawPort for DrainedPort {
         let fd = unsafe { BorrowedFd::borrow_raw(self.port.as_raw_fd()) };
         super::bounded::write_within(&mut platform::FdQueue::new(fd), buf, self.timeout)
     }
+
+    fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
+    }
 }
 
 /// On Windows the write timeout is the port's own and bounds each chunk as a whole: a write that
-/// runs out of time returns the count that went out, and the driver sends nothing more of it. Nothing is flushed afterwards,
-/// which is how these ports have always been written.
+/// runs out of time returns the count that went out, and the driver sends nothing more of it.
+/// Nothing is flushed afterwards, so a write returns as soon as the driver has taken the bytes.
 #[cfg(not(target_os = "linux"))]
 fn native_port<P: io::Write + Send + 'static>(
     port: P,
     _settings: &SerialSettings,
+    warning: Option<String>,
 ) -> Result<Box<dyn RawPort + Send>, OpenError> {
-    Ok(Box::new(NativePort(port)))
+    Ok(Box::new(NativePort { port, warning }))
 }
 
 #[cfg(not(target_os = "linux"))]
-struct NativePort<P>(P);
+struct NativePort<P> {
+    port: P,
+    warning: Option<String>,
+}
 
 #[cfg(not(target_os = "linux"))]
 impl<P: io::Write> RawPort for NativePort<P> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
+        self.port.write(buf)
+    }
+
+    fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
     }
 }
 
@@ -325,6 +371,7 @@ use super::platform_windows as platform;
 /// Platforms the agent does not ship for can carry only what the crate sets itself.
 #[cfg(not(any(target_os = "linux", windows)))]
 mod platform {
+    use super::ApplyError;
     use crate::device::settings::SerialSettings;
     use crate::enums::{FlowControl, Parity};
 
@@ -337,7 +384,12 @@ mod platform {
         Ok(())
     }
 
-    pub fn apply<P>(_port: &P, settings: &SerialSettings) -> Result<(), String> {
-        check(settings)
+    pub fn notice(_settings: &SerialSettings) -> Option<&'static str> {
+        None
+    }
+
+    pub fn apply<P>(_port: &P, settings: &SerialSettings) -> Result<Option<String>, ApplyError> {
+        check(settings).map_err(ApplyError::Unsupported)?;
+        Ok(None)
     }
 }
