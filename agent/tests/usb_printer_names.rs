@@ -75,24 +75,80 @@ fn names_carry_vid_pid_and_serial() {
 
 #[test]
 fn unsafe_serial_characters_are_dropped() {
-    assert_eq!(
-        usb_printer_name(&id(0x0416, 0x5011, Some("AB C/1"))),
-        "USB-0416-5011-ABC1"
-    );
-    assert_eq!(
-        usb_printer_name(&id(0x0416, 0x5011, Some("///"))),
-        "USB-0416-5011"
-    );
-    assert_eq!(
-        usb_printer_name(&id(0x0416, 0x5011, Some(r"a\b"))),
-        "USB-0416-5011-ab"
-    );
+    assert!(serial_name("AB C/1").starts_with("USB-0416-5011-ABC1-"));
+    assert!(serial_name(r"a\b").starts_with("USB-0416-5011-ab-"));
+    for name in [
+        serial_name("AB C/1"),
+        serial_name(r"a\b"),
+        serial_name("///"),
+    ] {
+        assert!(!name.contains([' ', '/', '\\']), "{name}");
+    }
 }
 
 #[test]
-fn a_long_serial_is_cut_to_sixty_four_characters() {
-    let name = usb_printer_name(&id(1, 2, Some(&"x".repeat(100))));
-    assert_eq!(name, format!("USB-0001-0002-{}", "x".repeat(64)));
+fn a_serial_with_nothing_safe_in_it_is_named_by_its_hash_alone() {
+    let name = serial_name("///");
+    let hash = name.strip_prefix("USB-0416-5011-").unwrap();
+    assert_eq!(hash.len(), 8);
+    assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(name, serial_name(r"\\\"));
+}
+
+#[test]
+fn the_hash_of_a_serial_is_fixed() {
+    // Pins the algorithm, since a name saved in a config must come out the same after an update.
+    assert_eq!(serial_name("SN.1"), "USB-0416-5011-SN1-77847afd");
+}
+
+#[test]
+fn a_long_serial_is_cut_to_sixty_four_characters_and_hashed() {
+    let name = serial_name(&"x".repeat(100));
+    assert!(name.starts_with(&format!("USB-0416-5011-{}-", "x".repeat(64))));
+    assert_eq!(name.len(), "USB-0416-5011-".len() + 64 + 1 + 8);
+}
+
+fn serial_name(serial: &str) -> String {
+    usb_printer_name(&id(0x0416, 0x5011, Some(serial)))
+}
+
+#[test]
+fn serials_that_differ_only_in_dropped_characters_get_different_names() {
+    let dotted = serial_name("SN.1");
+    let plain = serial_name("SN1");
+    assert_ne!(dotted, plain);
+    // A serial that needed no cleaning keeps the plain readable name.
+    assert_eq!(plain, "USB-0416-5011-SN1");
+    assert!(dotted.starts_with("USB-0416-5011-SN1-"), "{dotted}");
+    assert_eq!(dotted, serial_name("SN.1"));
+}
+
+#[test]
+fn names_for_changed_serials_do_not_depend_on_listing_order() {
+    let a = interface(&format!(r"\\?\usb#vid_0416&pid_5011#sn.1#{GUID}"), "");
+    let b = interface(&format!(r"\\?\usb#vid_0416&pid_5011#sn1#{GUID}"), "");
+    let forward = entries_from_interfaces(&[a.clone(), b.clone()]);
+    let backward = entries_from_interfaces(&[b, a]);
+    assert_eq!(forward[0].port.name, backward[1].port.name);
+    assert_eq!(forward[1].port.name, backward[0].port.name);
+    assert_ne!(forward[0].port.name, forward[1].port.name);
+}
+
+#[test]
+fn serials_sharing_their_first_sixty_four_characters_get_different_names() {
+    let first = serial_name(&format!("{}a", "x".repeat(64)));
+    let second = serial_name(&format!("{}b", "x".repeat(64)));
+    assert_ne!(first, second);
+    assert!(first.starts_with(&format!("USB-0416-5011-{}-", "x".repeat(64))));
+    assert!(!first.contains(['/', '\\']));
+}
+
+#[test]
+fn a_serial_of_exactly_sixty_four_clean_characters_gets_no_hash() {
+    assert_eq!(
+        serial_name(&"y".repeat(64)),
+        format!("USB-0416-5011-{}", "y".repeat(64))
+    );
 }
 
 #[test]
@@ -186,7 +242,7 @@ fn no_listed_name_holds_a_path_separator() {
         "",
     )];
     let name = &entries_from_interfaces(&listing)[0].port.name;
-    assert_eq!(name, "USB-0416-5011-abcd");
+    assert!(name.starts_with("USB-0416-5011-abcd-"), "{name}");
     assert!(!name.contains(['/', '\\', ':', '#']));
 }
 

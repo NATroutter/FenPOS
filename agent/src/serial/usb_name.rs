@@ -100,16 +100,41 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
+/// 32-bit FNV-1a. It is fixed by definition, so a name built from it is the same on every run and
+/// every platform, which `std`'s randomised hashers are not.
+fn fnv1a(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
 /// The port name for a printer: `USB-VVVV-PPPP` followed by `-serial` when the device has one.
 ///
 /// A device with no serial gets its instance id instead, so two identical printers on different
 /// ports still have different names and a printer keeps its name across replugs into the same
-/// port. Whatever is left unsafe is dropped, so the name never holds a path separator. Printers
-/// that still end up with the same name are told apart by [`disambiguate`].
+/// port. Whatever is unsafe is dropped, so the name never holds a path separator, and a serial
+/// that lost characters that way, or was cut to length, gets an eight digit hash of the original
+/// after the readable part. Printers that still end up with the same name are told apart by
+/// [`disambiguate`].
 pub fn usb_printer_name(id: &UsbPrintId) -> String {
     let mut name = format!("USB-{:04X}-{:04X}", id.vendor_id, id.product_id);
     let suffix = match &id.serial {
-        Some(serial) => clean(serial),
+        Some(serial) => {
+            let cleaned = clean(serial);
+            if cleaned == *serial {
+                cleaned
+            } else {
+                // Cleaning lost characters or cut the serial, so two different serials could now
+                // read the same. A hash of the raw serial keeps their names apart without
+                // depending on the order the system lists them in.
+                let hash = format!("{:08x}", fnv1a(serial));
+                if cleaned.is_empty() {
+                    hash
+                } else {
+                    format!("{cleaned}-{hash}")
+                }
+            }
+        }
         None => id.instance.as_deref().map(clean).unwrap_or_default(),
     };
     if !suffix.is_empty() {

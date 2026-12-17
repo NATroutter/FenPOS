@@ -5,10 +5,12 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::{Duration, Instant};
 
-use fenpos_agent::enums::Connection;
+use fenpos_agent::device::settings::SerialSettings;
+use fenpos_agent::enums::{Connection, FlowControl, Parity};
+use fenpos_agent::serial::system::{OpenError, PortInfo, PortProvider, SystemPorts};
 use fenpos_agent::serial::usb_windows::{
-    Hive, com_port_present, list_usb_printers, open_overlapped, registry_string_present,
-    usb_printer_present,
+    Hive, com_port_present, list_usb_printers, open_overlapped, open_usb_printer,
+    registry_string_present, usb_printer_present,
 };
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
@@ -80,6 +82,81 @@ fn a_write_nobody_reads_times_out() {
 fn opening_a_path_that_does_not_exist_fails() {
     let missing = format!(r"\\.\pipe\fenpos-usb-missing-{}", std::process::id());
     assert!(open_overlapped(&missing, Duration::from_millis(200)).is_err());
+}
+
+fn odd_serial_settings() -> SerialSettings {
+    SerialSettings {
+        port: "USB-FFFF-FFFF-NOPE".to_string(),
+        connection: Connection::UsbPrinter,
+        baud_rate: 7,
+        data_bits: 3,
+        stop_bits: 9,
+        parity: Parity::Mark,
+        flow_control: FlowControl::XonxoffOut,
+        auto_connect: false,
+        auto_reconnect: false,
+        reconnect_delay_seconds: 1,
+        write_timeout_ms: 1000,
+    }
+}
+
+#[test]
+fn opening_a_printer_that_is_not_listed_is_not_found() {
+    let outcome = open_usb_printer("USB-FFFF-FFFF-NOPE", Duration::from_secs(1));
+    assert!(matches!(outcome, Err(OpenError::NotFound)));
+}
+
+#[test]
+fn a_name_that_is_an_existing_path_is_never_opened() {
+    let name = format!(r"\\.\pipe\fenpos-usb-guard-{}", std::process::id());
+    let wide_name = wide(&name);
+    // SAFETY: `wide_name` is a nul-terminated UTF-16 string that outlives the call, and the
+    // security attributes pointer may be null.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide_name.as_ptr(),
+            PIPE_ACCESS_INBOUND,
+            PIPE_TYPE_BYTE,
+            1,
+            1,
+            1,
+            0,
+            std::ptr::null(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // SAFETY: `raw` is a pipe handle this test just created and nothing else owns.
+    let _server = unsafe { OwnedHandle::from_raw_handle(raw) };
+
+    // The path exists and can be opened, so only the listing check keeps it from being opened.
+    assert!(open_overlapped(&name, Duration::from_secs(1)).is_ok());
+    let outcome = open_usb_printer(&name, Duration::from_secs(1));
+    assert!(matches!(outcome, Err(OpenError::NotFound)));
+}
+
+#[test]
+fn the_system_provider_opens_a_usb_printer_without_looking_at_serial_settings() {
+    let port = PortInfo {
+        name: "USB-FFFF-FFFF-NOPE".to_string(),
+        description: String::new(),
+        vendor_id: 0xFFFF,
+        product_id: 0xFFFF,
+        serial_number: None,
+        connection: Connection::UsbPrinter,
+    };
+    let outcome = SystemPorts::new().open(&port, &odd_serial_settings());
+    assert!(matches!(outcome, Err(OpenError::NotFound)));
+}
+
+/// Every COM port the serial crate lists must be seen by the registry check, which pins the key
+/// it reads. A host with no COM ports passes without checking anything.
+#[test]
+fn every_listed_com_port_is_present() {
+    for port in serialport::available_ports().unwrap_or_default() {
+        if port.port_name.starts_with("COM") {
+            assert!(com_port_present(&port.port_name), "{}", port.port_name);
+        }
+    }
 }
 
 #[test]
