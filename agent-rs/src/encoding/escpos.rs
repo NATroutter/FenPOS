@@ -1,0 +1,448 @@
+//! Turns wrapped lines into the ESC/POS byte stream a receipt printer consumes.
+//!
+//! The output is byte for byte what the Java agent produced through escpos-coffee, quirks
+//! included, so a printer cannot tell which agent drove it. The one place it departs is a
+//! length field the library would have wrapped silently: there it refuses the job, because a
+//! wrapped length leaves the printer reading the rest of the job as symbol data.
+
+use std::fmt;
+
+use super::barcode;
+use super::codepage;
+use crate::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
+use crate::markup::model::{Directive, Image, Line, SpanStyle};
+use crate::util::utf16;
+
+const ESC: u8 = 0x1B;
+const GS: u8 = 0x1D;
+const LF: u8 = 0x0A;
+
+/// Code 128 code set B, the full printable ASCII range, named in front of every payload.
+const CODE128_SET_B: &str = "{B";
+
+/// Longest data a `GS k` function B command can declare, its length being one byte.
+const MAX_FUNCTION_B_DATA: usize = 255;
+
+/// Longest data a `GS ( k` store command can carry: its two length bytes also count the
+/// three bytes of function header that precede the data.
+const MAX_STORED_SYMBOL_DATA: usize = 0xFFFF - 3;
+
+/// A symbol encoder refused the content it was given.
+///
+/// This says the job asked for something no symbol of that kind can express, so it belongs
+/// in front of whoever wrote the markup rather than in a bug report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolEncodingError {
+    message: String,
+}
+
+impl SymbolEncodingError {
+    fn new(message: impl Into<String>) -> Self {
+        SymbolEncodingError {
+            message: message.into(),
+        }
+    }
+
+    /// Labels an encoder's refusal with what was being encoded, the way the Java renderer
+    /// wrapped the library's exceptions.
+    fn refused(what: &str, reason: &str) -> Self {
+        SymbolEncodingError::new(format!("this printer cannot encode that {what}: {reason}"))
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for SymbolEncodingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SymbolEncodingError {}
+
+/// Renders lines, already validated, fill-resolved and wrapped, into one job's payload.
+///
+/// `columns` is the paper width in characters and sizes rules. Fills still present on a line
+/// are not drawn: resolving them into spans is the fill resolver's job.
+pub fn render(
+    lines: &[Line],
+    cp: Codepage,
+    linefeed: Linefeed,
+    columns: u16,
+) -> Result<Vec<u8>, SymbolEncodingError> {
+    let mut renderer = Renderer {
+        out: Vec::new(),
+        active: None,
+        cp,
+        linefeed,
+        columns,
+    };
+
+    // A previous job that failed mid-print may have left the printer bold or double height.
+    // ESC @ guarantees each job starts from the documented defaults.
+    renderer.out.extend_from_slice(&[ESC, 0x40]);
+    renderer
+        .out
+        .extend_from_slice(&[ESC, 0x74, cp.escpos_table()]);
+
+    for line in lines {
+        renderer.line(line)?;
+    }
+    Ok(renderer.out)
+}
+
+struct Renderer {
+    out: Vec<u8>,
+    /// The style and justification last sent, so an unchanged style is not sent again.
+    /// `None` whenever something else has written printer state the cache cannot describe.
+    active: Option<(SpanStyle, Align)>,
+    cp: Codepage,
+    linefeed: Linefeed,
+    columns: u16,
+}
+
+impl Renderer {
+    fn line(&mut self, line: &Line) -> Result<(), SymbolEncodingError> {
+        for span in &line.spans {
+            self.styled(span.style, line.align, &span.text);
+        }
+
+        // A line carrying only directives must not advance the paper: a cut should cut, not
+        // print a blank line and then cut.
+        if !line.is_directive_only() {
+            self.out.extend_from_slice(self.linefeed.bytes());
+        }
+
+        for directive in &line.directives {
+            self.directive(directive, line.align)?;
+        }
+        Ok(())
+    }
+
+    /// Writes text, preceded by a style preamble only when the style actually changes. On a
+    /// 9600 baud link the preamble on every span would cost seconds on a long receipt.
+    fn styled(&mut self, style: SpanStyle, align: Align, text: &str) {
+        if self.active != Some((style, align)) {
+            self.out.extend_from_slice(&preamble(style, align));
+            self.active = Some((style, align));
+        }
+        self.out.extend_from_slice(&codepage::encode(self.cp, text));
+    }
+
+    fn directive(
+        &mut self,
+        directive: &Directive,
+        align: Align,
+    ) -> Result<(), SymbolEncodingError> {
+        match directive {
+            Directive::Cut(mode) => {
+                let m = match mode {
+                    CutMode::Full => 0x30,
+                    CutMode::Partial => 0x31,
+                };
+                self.out.extend_from_slice(&[GS, 0x56, m]);
+            }
+            Directive::Feed(lines) => {
+                debug_assert!(*lines >= 1, "Directive::feed refuses a feed of no lines");
+                // The feed restates the default style before advancing, whatever the line's
+                // alignment, so the printer is no longer in whatever style was cached.
+                self.out
+                    .extend_from_slice(&preamble(SpanStyle::PLAIN, Align::Left));
+                self.out.extend(std::iter::repeat_n(LF, *lines as usize));
+                self.active = None;
+            }
+            Directive::Rule(character) => {
+                let rule = character.repeat(self.columns as usize);
+                self.styled(SpanStyle::PLAIN, align, &rule);
+                // A bare LF whatever the device's linefeed policy, as the Java renderer wrote.
+                self.out.push(LF);
+            }
+            // Each symbol and the raster write their own justification and leave the printer
+            // in a state the cached style no longer describes. Forgetting it costs one
+            // preamble on the next span, keeping it would print that span in the wrong style.
+            Directive::Qr { content, size } => {
+                self.qr(content, *size, align)?;
+                self.active = None;
+            }
+            Directive::Barcode { system, content } => {
+                self.barcode(*system, content, align)?;
+                self.active = None;
+            }
+            Directive::Pdf417 {
+                content,
+                error_level,
+                columns,
+            } => {
+                self.pdf417(content, *error_level, *columns, align)?;
+                self.active = None;
+            }
+            Directive::Image(image) => {
+                self.image(image, align);
+                self.active = None;
+            }
+            // The pulse is electrical and touches no style, so the cached style still holds.
+            // The bytes match the panel's raw-byte catalogue: 25 units on and 250 off, in 2 ms
+            // units, long enough to throw the solenoid and to let it release before another.
+            Directive::Drawer(pin) => {
+                let m = if *pin == 5 { 0x01 } else { 0x00 };
+                self.out.extend_from_slice(&[ESC, 0x70, m, 0x19, 0xFA]);
+            }
+        }
+        Ok(())
+    }
+
+    /// QR model 1, error correction M, as escpos-coffee's defaults sent it.
+    fn qr(&mut self, content: &str, size: u8, align: Align) -> Result<(), SymbolEncodingError> {
+        const WHAT: &str = "QR code";
+        if !(1..=16).contains(&size) {
+            return Err(SymbolEncodingError::refused(
+                WHAT,
+                "size must be between 1 and 16",
+            ));
+        }
+        let data = stored_symbol_data(content, WHAT)?;
+
+        self.out
+            .extend_from_slice(&[ESC, 0x61, justification(align)]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x30, 0x00]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, size]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31]);
+        self.store(0x31, data);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]);
+        Ok(())
+    }
+
+    /// PDF417 with the printer's row count, module width 3, row height 3, standard symbol.
+    ///
+    /// The column count is always sent. Zero would let the firmware pick a layout while the
+    /// server charged the job's line budget against its own.
+    fn pdf417(
+        &mut self,
+        content: &str,
+        error_level: u8,
+        columns: u8,
+        align: Align,
+    ) -> Result<(), SymbolEncodingError> {
+        const WHAT: &str = "PDF417 symbol";
+        if columns > 30 {
+            return Err(SymbolEncodingError::refused(
+                WHAT,
+                "numberOfColumns must be between 0 and 30",
+            ));
+        }
+        if error_level > 8 {
+            return Err(SymbolEncodingError::refused(
+                WHAT,
+                &format!("PDF417 error level must be 0..8, got {error_level}"),
+            ));
+        }
+        let data = stored_symbol_data(content, WHAT)?;
+
+        self.out
+            .extend_from_slice(&[ESC, 0x61, justification(align)]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x41, columns]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x42, 0x00]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x43, 0x03]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x44, 0x03]);
+        self.out.extend_from_slice(&[
+            GS,
+            0x28,
+            0x6B,
+            0x04,
+            0x00,
+            0x30,
+            0x45,
+            0x30,
+            0x30 + error_level,
+        ]);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x46, 0x00]);
+        self.store(0x30, data);
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, 0x03, 0x00, 0x30, 0x51, 0x30]);
+        Ok(())
+    }
+
+    /// `GS ( k` function 80, which hands the symbol its data. `data` is already known to fit.
+    fn store(&mut self, cn: u8, data: &[u8]) {
+        let [pl, ph] = ((data.len() + 3) as u16).to_le_bytes();
+        self.out
+            .extend_from_slice(&[GS, 0x28, 0x6B, pl, ph, cn, 0x50, 0x30]);
+        self.out.extend_from_slice(data);
+    }
+
+    /// Height 100 dots, module width 2, no human-readable line, its font A.
+    fn barcode(
+        &mut self,
+        system: BarcodeSystem,
+        content: &str,
+        align: Align,
+    ) -> Result<(), SymbolEncodingError> {
+        let data = barcode_data(system, content)?;
+        if !barcode::accepts(system, &data) {
+            return Err(SymbolEncodingError::refused(
+                &format!("{} barcode", system.wire()),
+                &format!(
+                    "data must match with \"{}\"",
+                    barcode::library_pattern(system)
+                ),
+            ));
+        }
+
+        let bytes = library_bytes(&data);
+        self.out.extend_from_slice(&[
+            GS,
+            0x68,
+            100,
+            GS,
+            0x77,
+            2,
+            GS,
+            0x48,
+            0x30,
+            GS,
+            0x66,
+            0x30,
+            ESC,
+            0x61,
+            justification(align),
+            GS,
+            0x6B,
+            barcode::function(system),
+        ]);
+        if barcode::declares_length(system) {
+            self.out.push(bytes.len() as u8);
+            self.out.extend_from_slice(bytes);
+        } else {
+            self.out.extend_from_slice(bytes);
+            self.out.push(0x00);
+        }
+        Ok(())
+    }
+
+    /// `GS v 0` in normal density with the dots as they arrived, except for padding.
+    ///
+    /// escpos-coffee rebuilt the raster dot by dot across the image's width, so a bit set in
+    /// a row's padding never reached the printer. Clearing it here keeps the bytes equal.
+    fn image(&mut self, image: &Image, align: Align) {
+        let width = image.width_dots() as usize;
+        let stride = width.div_ceil(8);
+        let [xl, xh] = (stride as u16).to_le_bytes();
+        let [yl, yh] = image.height_dots().to_le_bytes();
+        self.out
+            .extend_from_slice(&[ESC, 0x61, justification(align)]);
+        self.out
+            .extend_from_slice(&[GS, 0x76, 0x30, 0x00, xl, xh, yl, yh]);
+
+        let used_bits = width % 8;
+        let last_mask = if used_bits == 0 {
+            0xFF
+        } else {
+            0xFFu8 << (8 - used_bits)
+        };
+        for row in image.packed().chunks(stride) {
+            let (last, body) = row.split_last().expect("a row holds at least one byte");
+            self.out.extend_from_slice(body);
+            self.out.push(last & last_mask);
+        }
+    }
+}
+
+/// The 20-byte style preamble: font, emphasis, size, underline, justification, default line
+/// spacing and reverse printing, in the order escpos-coffee sent them.
+fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
+    let font = match style.font() {
+        Font::A => 0x30,
+        Font::B => 0x31,
+    };
+    let size = ((style.width_mult() - 1) << 4) | (style.height_mult() - 1);
+    [
+        ESC,
+        0x4D,
+        font,
+        ESC,
+        0x45,
+        style.bold() as u8,
+        GS,
+        0x21,
+        size,
+        ESC,
+        0x2D,
+        0x30 + style.underline(),
+        ESC,
+        0x61,
+        justification(align),
+        ESC,
+        0x32,
+        GS,
+        0x42,
+        style.invert() as u8,
+    ]
+}
+
+fn justification(align: Align) -> u8 {
+    match align {
+        Align::Left => 0x30,
+        Align::Center => 0x31,
+        Align::Right => 0x32,
+    }
+}
+
+/// The bytes escpos-coffee wrote for symbol data: the declared count is the UTF-16 length,
+/// and that many bytes of the UTF-8 encoding follow. For ASCII the two agree. For anything
+/// else the data arrives cut short, which is reproduced rather than corrected so the paper
+/// matches what the Java agent printed.
+fn library_bytes(data: &str) -> &[u8] {
+    &data.as_bytes()[..utf16::len(data)]
+}
+
+/// Symbol data for a `GS ( k` store command, refused when its length would wrap the two
+/// length bytes the command declares it in.
+fn stored_symbol_data<'a>(content: &'a str, what: &str) -> Result<&'a [u8], SymbolEncodingError> {
+    let units = utf16::len(content);
+    if units > MAX_STORED_SYMBOL_DATA {
+        return Err(SymbolEncodingError::refused(
+            what,
+            &format!(
+                "its data is {units} characters and its command can declare at most {MAX_STORED_SYMBOL_DATA}"
+            ),
+        ));
+    }
+    Ok(library_bytes(content))
+}
+
+/// The data a barcode command carries, which for Code 128 is never the content verbatim.
+///
+/// Code 128 names its code set inside the data, `{A`, `{B` or `{C`, and writes a literal
+/// brace twice. Content from the server knows nothing of that convention, so every brace is
+/// doubled and code set B is named in front. There is no path that passes content through
+/// unescaped: letting a caller pick its own code set would make `{Barcode` ambiguous, and the
+/// server's preview, which encodes the content as plain data, would disagree with the paper.
+fn barcode_data(system: BarcodeSystem, content: &str) -> Result<String, SymbolEncodingError> {
+    let data = if system == BarcodeSystem::Code128 {
+        format!("{CODE128_SET_B}{}", content.replace('{', "{{"))
+    } else {
+        content.to_string()
+    };
+
+    // Function B declares its length in one byte. The escaping above adds two characters and
+    // doubles every brace, so content the codec accepted can still overflow here.
+    let units = utf16::len(&data);
+    if barcode::declares_length(system) && units > MAX_FUNCTION_B_DATA {
+        return Err(SymbolEncodingError::new(format!(
+            "a {} barcode carries {units} characters once escaped, and its command can declare at most {MAX_FUNCTION_B_DATA}",
+            system.wire()
+        )));
+    }
+    Ok(data)
+}
