@@ -55,6 +55,7 @@ pub fn write_within(
     let mut last_progress = Instant::now();
     let mut last_queued: Option<usize> = None;
     let mut accepted = 0;
+    let mut just_waited = false;
     loop {
         if accepted < buf.len() {
             match port.try_write(&buf[accepted..]) {
@@ -62,10 +63,20 @@ pub fn write_within(
                 Ok(count) => {
                     accepted += count.min(buf.len() - accepted);
                     last_progress = Instant::now();
+                    just_waited = false;
                     continue;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // A port can report itself writable and still refuse the write, as a printer
+                    // out of paper does. Waiting for writability returns at once then, so pause
+                    // here instead of retrying in a tight loop.
+                    if just_waited {
+                        thread::sleep(DRAIN_POLL.min(
+                            (last_progress + timeout).saturating_duration_since(Instant::now()),
+                        ));
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -88,6 +99,7 @@ pub fn write_within(
         let wait = DRAIN_POLL.min(deadline - now);
         if accepted < buf.len() {
             port.wait_writable(wait)?;
+            just_waited = true;
         } else {
             thread::sleep(wait);
         }

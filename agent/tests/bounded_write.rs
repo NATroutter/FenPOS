@@ -86,6 +86,41 @@ impl OutputQueue for ScriptedQueue {
     }
 }
 
+/// A port that reports itself writable yet refuses every write, as a printer out of paper can.
+struct ReadyButRefusing {
+    attempts: usize,
+}
+
+impl OutputQueue for ReadyButRefusing {
+    fn try_write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        self.attempts += 1;
+        Err(io::Error::new(io::ErrorKind::WouldBlock, "refused"))
+    }
+
+    fn wait_writable(&mut self, _timeout: Duration) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn queued(&mut self) -> io::Result<usize> {
+        Ok(1)
+    }
+
+    fn discard_queued(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_port_that_is_ready_but_refuses_every_write_is_not_spun_on() {
+    let mut port = ReadyButRefusing { attempts: 0 };
+
+    let sent = write_within(&mut port, &[0u8; 10], Duration::from_millis(100)).unwrap();
+
+    assert_eq!(sent, 0);
+    // Retrying every few milliseconds allows about twenty attempts in the window.
+    assert!(port.attempts < 100, "{} attempts", port.attempts);
+}
+
 #[test]
 fn success_waits_until_the_queue_has_drained() {
     let mut port = ScriptedQueue::new(&[1000], 250);

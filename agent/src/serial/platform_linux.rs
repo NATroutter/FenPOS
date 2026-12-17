@@ -161,8 +161,10 @@ impl<'fd> FdQueue<'fd> {
         }
     }
 
-    /// For a descriptor that is not a tty, such as a `/dev/usb/lp*` node. Its writes are handed to
-    /// the device directly, so nothing is ever left queued and there is nothing to flush.
+    /// For a descriptor that is not a tty, such as a `/dev/usb/lp*` node. There is no output queue
+    /// to count or flush, so a write still in flight is read from the descriptor's writability
+    /// instead: a printer-class driver reports it writable only once its last transfer is done.
+    /// Closing before then would cut that transfer short.
     pub fn without_queue(fd: BorrowedFd<'fd>) -> FdQueue<'fd> {
         FdQueue {
             fd,
@@ -200,7 +202,18 @@ impl OutputQueue for FdQueue<'_> {
 
     fn queued(&mut self) -> io::Result<usize> {
         if !self.has_queue {
-            return Ok(0);
+            // One stands for the transfer in flight. Its size is not known.
+            let mut fds = [PollFd::new(self.fd, PollFlags::POLLOUT)];
+            return match poll(&mut fds, PollTimeout::ZERO) {
+                Ok(_) => {
+                    let writable = fds[0]
+                        .revents()
+                        .is_some_and(|events| events.contains(PollFlags::POLLOUT));
+                    Ok(usize::from(!writable))
+                }
+                Err(Errno::EINTR) => Ok(1),
+                Err(e) => Err(io::Error::from(e)),
+            };
         }
         let mut queued: nix::libc::c_int = 0;
         // SAFETY: TIOCOUTQ writes one int through the pointer, which points at a live local.

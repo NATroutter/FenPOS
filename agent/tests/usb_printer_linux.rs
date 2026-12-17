@@ -5,10 +5,13 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fenpos_agent::serial::bounded::{OutputQueue, write_within};
+use fenpos_agent::serial::platform_linux::FdQueue;
 use fenpos_agent::serial::sysfs::{UsbIdentity, usb_identity_in, usb_printers};
 use fenpos_agent::serial::system::OpenError;
 use fenpos_agent::serial::usb_linux::open_lp;
@@ -131,6 +134,61 @@ fn a_usb_printer_that_stops_taking_data_times_out() {
     let accepted = port.write(&vec![0u8; 1 << 20]).unwrap();
 
     assert!(accepted < 1 << 20);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A pipe whose reader has not read, filled so that it takes one more byte and then reports itself
+/// unwritable, the way a printer driver does while its last transfer is still in flight.
+fn full_pipe(tag: &str) -> (OwnedFd, OwnedFd) {
+    use nix::fcntl::{OFlag, open};
+    use nix::sys::stat::Mode;
+    use nix::unistd::{mkfifo, write as fd_write};
+
+    let fifo = temp_root(tag).join("lp0");
+    mkfifo(&fifo, Mode::from_bits_truncate(0o600)).unwrap();
+    let reader = open(&fifo, OFlag::O_RDONLY | OFlag::O_NONBLOCK, Mode::empty()).unwrap();
+    let writer = open(&fifo, OFlag::O_WRONLY | OFlag::O_NONBLOCK, Mode::empty()).unwrap();
+    // Chunks too big to merge into the previous page take a page each, leaving one byte of room
+    // in the last page once every slot is in use.
+    let chunk = [0u8; 4095];
+    while fd_write(&writer, &chunk).is_ok() {}
+    (reader, writer)
+}
+
+fn drain(reader: &OwnedFd) {
+    let mut sink = [0u8; 8192];
+    while nix::unistd::read(reader, &mut sink).is_ok_and(|n| n > 0) {}
+}
+
+#[test]
+fn a_chunk_the_device_has_taken_but_not_finished_is_not_yet_written() {
+    let (reader, writer) = full_pipe("inflight");
+    let mut queue = FdQueue::without_queue(writer.as_fd());
+    assert_eq!(queue.queued().unwrap(), 1);
+
+    let drainer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drain(&reader);
+        reader
+    });
+    let started = Instant::now();
+    let sent = write_within(&mut queue, &[7u8], Duration::from_secs(5)).unwrap();
+
+    assert_eq!(sent, 1);
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    drainer.join().unwrap();
+}
+
+#[test]
+fn a_device_that_never_finishes_the_last_chunk_times_out() {
+    let (_reader, writer) = full_pipe("never");
+    let mut queue = FdQueue::without_queue(writer.as_fd());
+
+    let started = Instant::now();
+    let sent = write_within(&mut queue, &[7u8], Duration::from_millis(200)).unwrap();
+
+    assert_eq!(sent, 0);
+    assert!(started.elapsed() >= Duration::from_millis(200));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
