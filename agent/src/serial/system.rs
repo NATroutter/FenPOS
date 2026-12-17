@@ -312,10 +312,8 @@ fn list_system_ports() -> Vec<PortInfo> {
     if !Path::new("/sys/class/tty").is_dir() {
         return Vec::new();
     }
-    let Ok(ports) = serialport::available_ports() else {
-        return Vec::new();
-    };
-    ports
+    let ports = serialport::available_ports().unwrap_or_default();
+    let mut listed: Vec<PortInfo> = ports
         .iter()
         .map(|info| {
             let name = short_name(&info.port_name).to_string();
@@ -339,7 +337,22 @@ fn list_system_ports() -> Vec<PortInfo> {
                 }
             }
         })
-        .collect()
+        .collect();
+    // The crate recognises only some buses. On kernels before 6.5 the onboard UARTs (ttyS*,
+    // ttyAMA*, ttymxc*) sit on the platform bus, which it skips, so every other tty a driver has
+    // claimed is added here as a port that is not USB.
+    for name in super::sysfs::bound_ttys(Path::new("/sys"), Path::new("/dev")) {
+        if !listed.iter().any(|port| port.name == name) {
+            listed.push(PortInfo {
+                name,
+                description: String::new(),
+                vendor_id: 0,
+                product_id: 0,
+                serial_number: None,
+            });
+        }
+    }
+    listed
 }
 
 #[cfg(not(target_os = "linux"))]

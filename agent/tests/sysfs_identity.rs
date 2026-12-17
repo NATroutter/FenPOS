@@ -6,7 +6,7 @@ mod linux {
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
-    use fenpos_agent::serial::sysfs::{UsbIdentity, usb_identity};
+    use fenpos_agent::serial::sysfs::{UsbIdentity, bound_ttys, usb_identity};
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fenpos-sysfs-{}-{tag}", std::process::id()));
@@ -115,5 +115,64 @@ mod linux {
         assert_eq!(usb_identity(&root, "ttyUSB9"), None);
         assert_eq!(usb_identity(&root, "../ttyUSB0"), None);
         assert_eq!(usb_identity(&root, ""), None);
+    }
+
+    /// sysfs reports every attribute as one page long, and a page is 16 or 64 KiB on some ARM
+    /// kernels. The size on disk says nothing about the value, so it must not decide whether the
+    /// value is read.
+    #[test]
+    fn an_attribute_whose_file_is_larger_than_a_page_still_reads() {
+        let root = temp_root("bigpage");
+        let usb_device = root.join("devices/usb1/1-4");
+        let tty_device = usb_device.join("1-4:1.0/ttyUSB2");
+        fs::create_dir_all(&tty_device).unwrap();
+        let padded = |value: &str| format!("{value}\n{}", "\n".repeat(64 * 1024));
+        fs::write(usb_device.join("idVendor"), padded("0403")).unwrap();
+        fs::write(usb_device.join("idProduct"), padded("6001")).unwrap();
+        fs::write(usb_device.join("serial"), padded("A1B2")).unwrap();
+        link_tty(&root, "ttyUSB2", &tty_device);
+
+        let identity = usb_identity(&root, "ttyUSB2").unwrap();
+        assert_eq!(identity.vendor_id, 0x0403);
+        assert_eq!(identity.product_id, 0x6001);
+        assert_eq!(identity.serial.as_deref(), Some("A1B2"));
+    }
+
+    /// Onboard UARTs sit on the platform bus on kernels before 6.5, where a scan that only knows
+    /// the USB, PCI, PNP and serial-base buses never sees them.
+    #[test]
+    fn lists_every_tty_a_driver_has_bound_that_has_a_device_node() {
+        let root = temp_root("bound");
+        let dev = root.join("dev");
+        fs::create_dir_all(&dev).unwrap();
+        let driver = root.join("bus/platform/drivers/serial8250");
+        fs::create_dir_all(&driver).unwrap();
+
+        // An onboard UART with a driver and a node.
+        fs::create_dir_all(root.join("devices/platform/serial8250")).unwrap();
+        symlink(&driver, root.join("devices/platform/serial8250/driver")).unwrap();
+        link_tty(&root, "ttyS0", &root.join("devices/platform/serial8250"));
+        fs::write(dev.join("ttyS0"), b"").unwrap();
+
+        // The same, but with no node in this container.
+        link_tty(&root, "ttyS1", &root.join("devices/platform/serial8250"));
+
+        // A virtual console has no device at all.
+        fs::create_dir_all(root.join("class/tty/tty0")).unwrap();
+        fs::write(dev.join("tty0"), b"").unwrap();
+
+        // A device no driver has claimed.
+        let unbound = root.join("devices/platform/unbound");
+        fs::create_dir_all(&unbound).unwrap();
+        link_tty(&root, "ttyS2", &unbound);
+        fs::write(dev.join("ttyS2"), b"").unwrap();
+
+        assert_eq!(bound_ttys(&root, &dev), vec!["ttyS0".to_string()]);
+    }
+
+    #[test]
+    fn no_tty_class_means_no_bound_ttys() {
+        let root = temp_root("noclass");
+        assert!(bound_ttys(&root, &root.join("dev")).is_empty());
     }
 }

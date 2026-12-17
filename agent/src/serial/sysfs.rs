@@ -6,6 +6,7 @@
 //! Linux after a reboot, so they are read here instead.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path};
 
 /// What identifies a USB serial adapter.
@@ -51,6 +52,32 @@ pub fn usb_identity(sys_root: &Path, short_name: &str) -> Option<UsbIdentity> {
         .find_map(read_usb_device)
 }
 
+/// Every tty under `sys_root/class/tty` that a driver has claimed and that has a node under
+/// `dev_root`, sorted by name.
+///
+/// A claimed device is real hardware, or at least a driver's idea of it, while the virtual
+/// consoles and pseudo terminals in the same class have no driver behind them. A node is required
+/// because only what has one can be opened, and a container sees only the nodes mapped into it.
+pub fn bound_ttys(sys_root: &Path, dev_root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(sys_root.join("class/tty")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| is_plain_name(name))
+        .filter(|name| {
+            sys_root
+                .join("class/tty")
+                .join(name)
+                .join("device/driver")
+                .exists()
+                && dev_root.join(name).exists()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 fn is_plain_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(
@@ -75,15 +102,18 @@ fn read_usb_device(dir: &Path) -> Option<UsbIdentity> {
     })
 }
 
-/// sysfs attributes are tiny. Anything larger than this is not one, so it is not read whole.
+/// The most read from one attribute. sysfs values are short, but sysfs reports every attribute as
+/// a page long whatever it holds, so the size on disk cannot be used to judge one.
 const MAX_ATTRIBUTE_BYTES: u64 = 4096;
 
 fn read_trimmed(dir: &Path, file: &str) -> Option<String> {
-    let path = dir.join(file);
-    if fs::metadata(&path).ok()?.len() > MAX_ATTRIBUTE_BYTES {
-        return None;
-    }
-    let text = fs::read_to_string(path).ok()?;
+    let mut bytes = Vec::new();
+    fs::File::open(dir.join(file))
+        .ok()?
+        .take(MAX_ATTRIBUTE_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let text = String::from_utf8(bytes).ok()?;
     Some(text.trim().to_string())
 }
 
