@@ -1,0 +1,8 @@
+target
+.git
+Dockerfile
+.dockerignore
+README.md
+*.tar
+data
+logs
