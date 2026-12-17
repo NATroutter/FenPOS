@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod fake_pair_server;
 pub mod fake_ports;
 pub mod fake_printer;
 pub mod fixtures;
