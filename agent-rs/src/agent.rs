@@ -22,6 +22,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::console::manager::ConsoleManager;
 use crate::device::registry::DeviceRegistry;
 use crate::diagnostics;
 use crate::link::FrameSender;
@@ -160,10 +161,16 @@ impl FrameSender for LinkSlot {
 
 /// The running agent.
 pub struct Agent {
+    /// This agent, for work it hands to its own runtime.
+    me: Weak<Agent>,
     info: AgentInfo,
     started_at: DateTime<Utc>,
     debug: bool,
     runtime: Handle,
+    /// This machine's serial ports, as `scan` lists them.
+    provider: Arc<dyn PortProvider>,
+    /// The operator console, while one is reading the terminal.
+    console: Mutex<Option<ConsoleManager>>,
     registry: Arc<DeviceRegistry>,
     connections: Arc<DeviceConnectionManager>,
     printing: Arc<PrintService>,
@@ -266,17 +273,20 @@ impl Agent {
                 registry: registry.clone(),
                 printing: printing.clone(),
                 connections: connections.clone(),
-                ports: provider,
+                ports: provider.clone(),
                 log: remote_log,
                 apply_config,
             }));
             let link = LinkClient::new(store, info.clone(), frames);
             let (stopped, _) = watch::channel(false);
             Agent {
+                me: me.clone(),
                 info,
                 started_at,
                 debug,
                 runtime: runtime.clone(),
+                provider,
+                console: Mutex::new(None),
                 registry,
                 connections,
                 printing,
@@ -436,6 +446,7 @@ impl Agent {
         let _signal_when_done = MarkStopped(&self.stopped);
         logging::info("Shutting down...");
 
+        self.stop_console();
         lock(&self.janitor).stop();
 
         let printing = self.printing.clone();
@@ -465,6 +476,44 @@ impl Agent {
     fn begin_shutdown(&self) -> bool {
         let mut lifecycle = lock(&self.lifecycle);
         !std::mem::replace(&mut lifecycle.shutting_down, true)
+    }
+
+    /// Starts [`shutdown`](Self::shutdown) on the agent's runtime and returns at once, for a
+    /// caller that is not async, such as the console's `stop`. [`wait`](Self::wait) resolves when
+    /// it has finished.
+    pub fn request_shutdown(&self) {
+        if let Some(agent) = self.me.upgrade() {
+            drop(self.runtime.spawn(async move { agent.shutdown().await }));
+        }
+    }
+
+    /// Starts the operator console, if stdin and stdout are both a terminal. Returns whether it
+    /// started.
+    ///
+    /// Called by the process once startup has settled, so the prompt appears after the startup
+    /// log rather than in the middle of it. Never called by tests, which must not read the
+    /// terminal they happen to run in.
+    pub fn start_console(self: &Arc<Self>) -> bool {
+        let Some(console) = ConsoleManager::start(self.clone()) else {
+            return false;
+        };
+        *lock(&self.console) = Some(console);
+        logging::info("Console ready; type 'help' for commands");
+        true
+    }
+
+    /// Whether an operator console is reading the terminal.
+    pub fn console_running(&self) -> bool {
+        lock(&self.console)
+            .as_ref()
+            .is_some_and(ConsoleManager::is_running)
+    }
+
+    /// Stops the operator console, if one is running.
+    pub fn stop_console(&self) {
+        if let Some(console) = lock(&self.console).take() {
+            console.stop();
+        }
     }
 
     /// Resolves once shutdown has finished.
@@ -538,6 +587,16 @@ impl Agent {
     /// When this agent finished opening its store.
     pub fn started_at(&self) -> DateTime<Utc> {
         self.started_at
+    }
+
+    /// This machine's serial ports.
+    pub fn ports(&self) -> &Arc<dyn PortProvider> {
+        &self.provider
+    }
+
+    /// The runtime the agent's async work runs on.
+    pub fn runtime(&self) -> &Handle {
+        &self.runtime
     }
 }
 

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod console_harness;
 pub mod dispatcher_stack;
 pub mod fake_link_server;
 pub mod fake_pair_server;

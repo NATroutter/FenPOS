@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod console;
 pub mod device;
 pub mod diagnostics;
 pub mod encoding;

@@ -121,6 +121,11 @@ pub fn set_console_sink(sink: Box<dyn Fn(&str) + Send + Sync>) {
     *lock(&SINK) = Some(Arc::from(sink));
 }
 
+/// Sends console lines to stderr again, undoing [`set_console_sink`].
+pub fn clear_console_sink() {
+    *lock(&SINK) = None;
+}
+
 /// Writes buffered file output to disk.
 pub fn flush() {
     if let Some(state) = lock(&STATE).as_mut() {
