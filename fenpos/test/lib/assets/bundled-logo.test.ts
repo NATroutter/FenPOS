@@ -44,7 +44,7 @@ describe("the bundled logo", () => {
 	});
 
 	/**
-	 * The agent matches a bundled width exactly and never scales — `bundled::for_device` returns
+	 * The agent matches a bundled width exactly and never scales: `bundled::for_device` returns
 	 * an empty resolver otherwise. The panel could dither any width on demand, and that is precisely
 	 * why it must not: a preview at 252 dots would show a picture the agent has no way to print.
 	 */

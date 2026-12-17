@@ -37,7 +37,7 @@ const { preview } = await import("@/app/(panel)/tools/actions");
  * appear in this example. That catches the
  * realistic drift, which is a change made to the Rust page and forgotten here: a retitled block, a
  * different QR payload, a tag added or renamed. It is a text comparison across two languages, not
- * an execution of either, so it cannot catch everything — a line *removed* from the Rust page
+ * an execution of either, so it cannot catch everything: a line *removed* from the Rust page
  * leaves nothing behind to look for, and the parts the two sides compute rather than quote (the
  * ruler, the device's own name, the codepage sample) are outside it by construction. Those are
  * covered on the agent side by its `test_page` tests and are documented here as the gap they are.
@@ -137,7 +137,7 @@ function tsTemplateConstant(name: string): string {
  *
  * A copy is acceptable here for the same reason the text comparisons above are: what this file
  * checks is the example, and the ruler is one of the parts `test_page.rs` and this both *compute*
- * rather than quote — already outside the comparison by construction, and covered on the agent side
+ * rather than quote, and so already outside the comparison by construction, and covered on the agent side
  * by its `test_page` tests.
  */
 function ruler(columns: number): string {
@@ -309,7 +309,7 @@ describe("the Device test page example", () => {
 	});
 
 	it("names the image the agent bundles", () => {
-		// The name is a constant on both sides — `bundled::NAME` there and `BUNDLED_LOGO`
+		// The name is a constant on both sides, `bundled::NAME` there and `BUNDLED_LOGO`
 		// here — so it is not among the literals above and has to be matched through its
 		// declaration. The example is checked separately for actually using it.
 		expect(MARKUP_TOOL).toContain(`const BUNDLED_LOGO = "${rustConstant(BUNDLED_IMAGES, "NAME")}"`);

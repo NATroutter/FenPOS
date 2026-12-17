@@ -430,7 +430,7 @@ interface RestatedBound {
  * schema counterpart.
  *
  * Scoped to the function body rather than the whole file, so a `require_bounded_int` call anywhere
- * else in `codec.rs` — including the other reader this same file guards — cannot be
+ * else in `codec.rs` (including the other reader this same file guards) cannot be
  * mistaken for one of this function's fields. Shared by the `jobSettingsSchema` and
  * `agentSettingsSchema` parity checks below, parameterised on the function's name and the name of
  * the parameter its `require_bounded_int` calls read from.
@@ -510,7 +510,7 @@ describe("job settings bounds match read_jobs in the agent's codec", () => {
 
 /**
  * Guards `agentSettingsSchema` against the bounds `read_agent` restates in the agent's codec
- * — the same parity check as above, applied to the three settings that ride the same frame.
+ * and is the same parity check as above, applied to the three settings that ride the same frame.
  */
 describe("agent settings bounds match read_agent in the agent's codec", () => {
 	const javaBounds = rustRestatedBounds("read_agent", "agent");
