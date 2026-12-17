@@ -6,7 +6,9 @@
 pub mod bundled;
 pub mod compiler;
 pub mod images;
+pub mod job;
 pub mod settings;
+pub mod store;
 pub mod synced;
 pub mod test_page;
 
