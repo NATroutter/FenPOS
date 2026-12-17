@@ -7,6 +7,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::enums::{Codepage, FlowControl, Linefeed, Parity, UnsupportedPolicy};
+use crate::link::frames::DeviceConfig;
 
 /// Settings that cannot describe a working device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,4 +200,33 @@ pub struct Device {
     pub limits: LimitSettings,
     /// Whether the operator has paused this device from the panel.
     pub paused: bool,
+}
+
+impl TryFrom<DeviceConfig> for Device {
+    type Error = InvalidSettings;
+
+    /// Builds the device the server described.
+    ///
+    /// Only the queue depth of the limits comes from the wire, the other ceilings stay the
+    /// agent's own. Fails only when the paper has no columns.
+    fn try_from(config: DeviceConfig) -> Result<Device, InvalidSettings> {
+        Ok(Device {
+            name: config.name,
+            serial: SerialSettings {
+                port: config.port,
+                baud_rate: config.baud_rate,
+                data_bits: config.data_bits,
+                stop_bits: config.stop_bits,
+                parity: config.parity,
+                flow_control: config.flow_control,
+                auto_connect: config.auto_connect,
+                auto_reconnect: config.auto_reconnect,
+                reconnect_delay_seconds: config.reconnect_delay_seconds,
+                write_timeout_ms: config.write_timeout_ms,
+            },
+            print: PrintSettings::local(config.columns, config.codepage)?,
+            limits: LimitSettings::DEFAULTS.with_max_queue_depth(config.max_queue_depth),
+            paused: config.paused,
+        })
+    }
 }
