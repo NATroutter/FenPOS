@@ -26,6 +26,9 @@ pub enum WriteMode {
     /// Every call waits this long and then accepts every byte, the way a write to a printer that
     /// is slow to drain holds its caller.
     Stall(Duration),
+    /// Every call blocks until [`FakePorts::release_writes`], then accepts every byte. Unlike a
+    /// stall it needs no sleep to hold a write open.
+    Hold,
 }
 
 struct State {
@@ -34,6 +37,8 @@ struct State {
     open_warning: Option<String>,
     opened: Vec<String>,
     list_calls: usize,
+    present_calls: usize,
+    held: bool,
     mode: WriteMode,
     accepted: usize,
     written: Vec<u8>,
@@ -57,6 +62,8 @@ impl FakePorts {
                 open_warning: None,
                 opened: Vec::new(),
                 list_calls: 0,
+                present_calls: 0,
+                held: true,
                 mode: WriteMode::Accept,
                 accepted: 0,
                 written: Vec::new(),
@@ -86,6 +93,7 @@ impl FakePorts {
         let mut state = self.lock();
         state.mode = mode;
         state.accepted = 0;
+        state.held = true;
     }
 
     /// Every name `open` was called with, in order, including opens that failed.
@@ -99,6 +107,16 @@ impl FakePorts {
 
     pub fn list_calls(&self) -> usize {
         self.lock().list_calls
+    }
+
+    pub fn present_calls(&self) -> usize {
+        self.lock().present_calls
+    }
+
+    /// Lets every write held by [`WriteMode::Hold`] finish, now and later.
+    pub fn release_writes(&self) {
+        self.lock().held = false;
+        self.changed.notify_all();
     }
 
     /// Every byte accepted by any port this provider opened.
@@ -155,6 +173,12 @@ impl PortProvider for FakePorts {
         state.ports.clone()
     }
 
+    fn present(&self, port: &PortInfo) -> bool {
+        let mut state = self.lock();
+        state.present_calls += 1;
+        state.ports.iter().any(|listed| listed.name == port.name)
+    }
+
     fn open(
         &self,
         port: &PortInfo,
@@ -195,8 +219,13 @@ impl RawPort for FakeRawPort {
             std::thread::sleep(delay);
             state = ports.lock();
         }
+        if matches!(state.mode, WriteMode::Hold) {
+            while state.held {
+                state = ports.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
+        }
         let accepted = match state.mode {
-            WriteMode::Accept | WriteMode::Stall(_) => buf.len(),
+            WriteMode::Accept | WriteMode::Stall(_) | WriteMode::Hold => buf.len(),
             WriteMode::Budget(total) => {
                 let left = total.saturating_sub(state.accepted);
                 if left == 0 {

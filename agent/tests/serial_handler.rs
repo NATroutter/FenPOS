@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fenpos_agent::enums::{Connection, ConnectionStatus, LogLevel};
-use fenpos_agent::serial::handler::SerialHandler;
+use fenpos_agent::serial::handler::{Presence, SerialHandler};
 use fenpos_agent::serial::port::PrinterPort;
 use fenpos_agent::serial::system::{OpenError, PortProvider, port_matches};
 
@@ -488,4 +488,92 @@ fn disconnect_closes_an_open_port() {
 
     assert_eq!(handler.status(), ConnectionStatus::Disconnected);
     assert!(handler.write(b"x").is_err());
+}
+
+#[test]
+fn a_connected_port_that_is_still_there_is_present() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let handler = handler(&ports, serial_settings("COM3"));
+    handler.connect();
+
+    assert_eq!(handler.check_presence(), Presence::Present);
+
+    assert_eq!(handler.status(), ConnectionStatus::Connected);
+    assert_eq!(ports.present_calls(), 1);
+}
+
+#[test]
+fn a_connected_port_that_vanished_is_lost_and_reconnects() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let mut settings = serial_settings("COM3");
+    settings.auto_reconnect = true;
+    let handler = handler(&ports, settings);
+    handler.connect();
+
+    ports.set_ports(vec![]);
+
+    assert_eq!(handler.check_presence(), Presence::Lost);
+    assert_eq!(handler.status(), ConnectionStatus::NoDevice);
+    assert!(handler.is_reconnecting());
+    ports.set_ports(vec![usb_port("COM3", None)]);
+    assert!(eventually(Duration::from_secs(3), || handler.status()
+        == ConnectionStatus::Connected));
+    handler.shutdown();
+}
+
+#[test]
+fn a_lost_port_without_auto_reconnect_does_not_retry() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let handler = handler(&ports, serial_settings("COM3"));
+    handler.connect();
+    ports.set_ports(vec![]);
+
+    assert_eq!(handler.check_presence(), Presence::Lost);
+
+    assert_eq!(handler.status(), ConnectionStatus::NoDevice);
+    assert!(!handler.is_reconnecting());
+}
+
+#[test]
+fn a_closed_handler_is_not_checked() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let handler = handler(&ports, serial_settings("COM3"));
+
+    assert_eq!(handler.check_presence(), Presence::NotConnected);
+
+    assert_eq!(ports.present_calls(), 0);
+}
+
+#[test]
+fn a_port_that_was_lost_is_not_checked_again() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let handler = handler(&ports, serial_settings("COM3"));
+    handler.connect();
+    ports.set_ports(vec![]);
+    handler.check_presence();
+
+    assert_eq!(handler.check_presence(), Presence::NotConnected);
+
+    assert_eq!(ports.present_calls(), 1);
+}
+
+#[test]
+fn a_handler_busy_writing_is_skipped() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let handler = handler(&ports, serial_settings("COM3"));
+    handler.connect();
+    ports.set_write_mode(WriteMode::Hold);
+    let writer = {
+        let handler = Arc::clone(&handler);
+        std::thread::spawn(move || handler.write(b"x"))
+    };
+    assert!(ports.await_writes_started(1, Duration::from_secs(5)));
+    ports.set_ports(vec![]);
+
+    assert_eq!(handler.check_presence(), Presence::Skipped);
+
+    assert_eq!(handler.status(), ConnectionStatus::Connected);
+    assert_eq!(ports.present_calls(), 0);
+    ports.release_writes();
+    writer.join().unwrap().unwrap();
 }

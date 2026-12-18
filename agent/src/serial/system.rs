@@ -111,6 +111,10 @@ pub trait PortProvider: Send + Sync {
         port: &PortInfo,
         settings: &SerialSettings,
     ) -> Result<Box<dyn RawPort + Send>, OpenError>;
+
+    /// Whether the listed `port` is still attached. Cheap and never a full scan, because the idle
+    /// check asks it for every connected port every few seconds.
+    fn present(&self, port: &PortInfo) -> bool;
 }
 
 /// Whether a configured port names the listed port `listed`.
@@ -139,6 +143,10 @@ impl SystemPorts {
 impl PortProvider for SystemPorts {
     fn list(&self) -> Vec<PortInfo> {
         list_system_ports()
+    }
+
+    fn present(&self, port: &PortInfo) -> bool {
+        port_present(port)
     }
 
     fn open(
@@ -197,6 +205,32 @@ impl PortProvider for SystemPorts {
         let warning = platform::apply(&port, settings).map_err(OpenError::from)?;
         native_port(port, settings, warning)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn port_present(port: &PortInfo) -> bool {
+    use std::path::Path;
+
+    super::sysfs::node_present(
+        Path::new("/sys"),
+        Path::new("/dev"),
+        &port.name,
+        port.connection,
+    )
+}
+
+#[cfg(windows)]
+fn port_present(port: &PortInfo) -> bool {
+    match port.connection {
+        Connection::Serial => super::usb_windows::com_port_present(&port.name),
+        Connection::UsbPrinter => super::usb_windows::usb_printer_present(&port.name),
+    }
+}
+
+/// Platforms the agent does not ship for have no cheap check, so a port is assumed to stay.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn port_present(_port: &PortInfo) -> bool {
+    true
 }
 
 /// A USB printer ignores every serial setting except the write timeout.

@@ -11,7 +11,7 @@
 //! its own small lock so status queries never wait behind a slow write.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,23 @@ struct PortState {
     /// The last connect found a setting this port can never carry. Retrying cannot fix that, so
     /// no reconnect loop starts until a connect gets past it.
     settings_unsupported: bool,
+    /// The listing entry the open port came from, which is what the idle check asks the provider
+    /// about. Set with `port` and cleared whenever the port closes.
+    listed: Option<PortInfo>,
+}
+
+/// What one idle check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// A write or a connect holds the port, so nothing was checked. Both have their own way of
+    /// noticing a lost device.
+    Skipped,
+    /// The port is closed or unusable, so there is nothing to check.
+    NotConnected,
+    /// The port is still attached.
+    Present,
+    /// The port was gone. The device is now `NO_DEVICE` and reconnecting if it is configured to.
+    Lost,
 }
 
 /// Tells one reconnect loop to stop, and wakes it from its wait.
@@ -168,6 +185,7 @@ impl SerialHandler {
                 known_identity: None,
                 last_failure: None,
                 settings_unsupported: false,
+                listed: None,
             }),
             status: Mutex::new(ConnectionStatus::Disconnected),
             shutting_down: AtomicBool::new(false),
@@ -253,6 +271,7 @@ impl SerialHandler {
                 }
                 state.port = Some(port);
                 state.known_identity = Some(DeviceIdentity::of(&listed));
+                state.listed = Some(listed);
                 state.last_failure = None;
                 state.settings_unsupported = false;
                 self.set_status(ConnectionStatus::Connected);
@@ -295,6 +314,7 @@ impl SerialHandler {
         self.stop_reconnect_loop();
         let mut state = lock(&self.state);
         state.port = None;
+        state.listed = None;
         self.set_status(ConnectionStatus::Disconnected);
         logging::info(&format!("{} Disconnected", self.tag()));
     }
@@ -308,6 +328,7 @@ impl SerialHandler {
         self.stop_reconnect_loop();
         let mut state = lock(&self.state);
         state.port = None;
+        state.listed = None;
         self.set_status(ConnectionStatus::Disconnected);
     }
 
@@ -438,7 +459,40 @@ impl SerialHandler {
     fn handle_lost_device(&self, state: &mut PortState, reason: &str) {
         logging::error(&format!("{} {reason}", self.tag()));
         state.port = None;
+        state.listed = None;
         self.set_status(ConnectionStatus::NoDevice);
+    }
+
+    /// Asks the provider whether an open, idle port is still attached, and runs the lost-device
+    /// path when it is not.
+    ///
+    /// Never waits for the port lock. A write holds it for as long as the printer takes to drain,
+    /// and a write that loses the device reports that itself, so there is nothing to add by
+    /// queueing behind it. A connect holds it too, and is just as able to find a missing port.
+    pub fn check_presence(&self) -> Presence {
+        let mut state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Presence::Skipped,
+        };
+        let usable = self.status().is_usable();
+        let Some(listed) = state
+            .listed
+            .clone()
+            .filter(|_| state.port.is_some() && usable)
+        else {
+            return Presence::NotConnected;
+        };
+        if self.provider.present(&listed) {
+            return Presence::Present;
+        }
+        self.handle_lost_device(
+            &mut state,
+            &format!("Port {} disappeared while idle", self.settings.port),
+        );
+        drop(state);
+        self.start_reconnect_loop();
+        Presence::Lost
     }
 }
 

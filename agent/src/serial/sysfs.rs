@@ -9,6 +9,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path};
 
+use crate::enums::Connection;
+
 /// What identifies a USB serial adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbIdentity {
@@ -102,6 +104,31 @@ pub fn usb_printers(sys_root: &Path, dev_root: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Whether the port `name` is still attached: its node exists under `dev_root` and, when the sysfs
+/// class directory is there to ask, its entry exists under `sys_root` as well.
+///
+/// The node alone is not enough. A node mapped into a container stays behind after the device is
+/// unplugged, while the kernel removes the sysfs entry at once. When sysfs is not mounted or not
+/// readable, the node is all there is to go on. A name of the wrong shape for its kind is absent,
+/// so a configured string can never steer the check at another path.
+pub fn node_present(sys_root: &Path, dev_root: &Path, name: &str, connection: Connection) -> bool {
+    let (class, entry, node) = match connection {
+        Connection::Serial if is_plain_name(name) => ("tty", name, dev_root.join(name)),
+        Connection::UsbPrinter => match name.strip_prefix("usb/") {
+            Some(short) if is_printer_name(short) => {
+                ("usbmisc", short, dev_root.join("usb").join(short))
+            }
+            _ => return false,
+        },
+        Connection::Serial => return false,
+    };
+    if !node.exists() {
+        return false;
+    }
+    let class_dir = sys_root.join("class").join(class);
+    !class_dir.is_dir() || class_dir.join(entry).exists()
 }
 
 /// `lp` followed by one or more digits.

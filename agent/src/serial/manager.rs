@@ -5,12 +5,14 @@
 //! centralised here, so every port is closed by one call on exit.
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use crate::device::settings::Device;
 use crate::enums::{ConnectionStatus, LogLevel};
 use crate::logging::{self, Reporter};
 use crate::serial::handler::SerialHandler;
 use crate::serial::port::PrinterPort;
+use crate::serial::presence::{PRESENCE_INTERVAL, PresenceChecker, SharedHandlers};
 use crate::serial::system::{PortProvider, notice};
 
 /// The serial handlers for the current device set.
@@ -18,17 +20,31 @@ pub struct DeviceConnectionManager {
     provider: Arc<dyn PortProvider>,
     reporter: Reporter,
     /// In the order devices first appeared, which is the order the console lists them in.
-    handlers: Mutex<Vec<(String, Arc<SerialHandler>)>>,
+    handlers: SharedHandlers,
+    /// The one thread that watches every connected port for an unplug.
+    checker: Mutex<PresenceChecker>,
 }
 
 impl DeviceConnectionManager {
     /// A manager holding no handlers. Ports open only once [`Self::apply_devices`] runs against
     /// a device set the server pushed.
     pub fn new(provider: Arc<dyn PortProvider>, reporter: Reporter) -> DeviceConnectionManager {
+        Self::with_presence_interval(provider, reporter, PRESENCE_INTERVAL)
+    }
+
+    /// Like [`Self::new`], with the idle check running every `interval`.
+    pub fn with_presence_interval(
+        provider: Arc<dyn PortProvider>,
+        reporter: Reporter,
+        interval: Duration,
+    ) -> DeviceConnectionManager {
+        let handlers: SharedHandlers = Arc::new(Mutex::new(Vec::new()));
+        let checker = PresenceChecker::start(Arc::clone(&handlers), interval);
         DeviceConnectionManager {
             provider,
             reporter,
-            handlers: Mutex::new(Vec::new()),
+            handlers,
+            checker: Mutex::new(checker),
         }
     }
 
@@ -131,6 +147,11 @@ impl DeviceConnectionManager {
 
     /// Closes every port for good. Called once during shutdown.
     pub fn shutdown(&self) {
+        // Stopped first, so no check can start a reconnect on a port that is being closed.
+        self.checker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .stop();
         let mut handlers = self.handlers();
         for (_, handler) in handlers.iter() {
             handler.shutdown();

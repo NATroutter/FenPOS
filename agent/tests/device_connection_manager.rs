@@ -7,6 +7,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use fenpos_agent::device::settings::{Device, LimitSettings, PrintSettings};
 use fenpos_agent::enums::{Codepage, ConnectionStatus};
@@ -14,7 +15,10 @@ use fenpos_agent::serial::handler::SerialHandler;
 use fenpos_agent::serial::manager::DeviceConnectionManager;
 use fenpos_agent::serial::system::{OpenError, PortProvider};
 
-use support::fake_ports::{FakePorts, recording_reporter, serial_settings, usb_port};
+use fenpos_agent::serial::port::PrinterPort;
+use support::fake_ports::{
+    FakePorts, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
+};
 
 fn manager(ports: &Arc<FakePorts>) -> DeviceConnectionManager {
     let (reporter, _) = recording_reporter();
@@ -210,6 +214,111 @@ fn an_unsupported_setting_does_not_start_reconnecting() {
     assert!(!connections.handler("kitchen").unwrap().is_reconnecting());
     assert_eq!(reported.lock().unwrap().len(), 1);
     connections.shutdown();
+}
+
+const TICK: Duration = Duration::from_millis(50);
+
+fn fast_manager(ports: &Arc<FakePorts>) -> DeviceConnectionManager {
+    let (reporter, _) = recording_reporter();
+    let provider: Arc<dyn PortProvider> = ports.clone();
+    DeviceConnectionManager::with_presence_interval(provider, reporter, TICK)
+}
+
+fn auto_device(name: &str, port: &str) -> Device {
+    let mut device = device(name, port);
+    device.serial.auto_connect = true;
+    device.serial.auto_reconnect = true;
+    device
+}
+
+#[test]
+fn an_idle_unplug_is_noticed_within_a_few_intervals() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let connections = fast_manager(&ports);
+    connections.apply_devices(&[auto_device("kitchen", "COM3")]);
+    let handler = connections.handler("kitchen").unwrap();
+    assert_eq!(handler.status(), ConnectionStatus::Connected);
+
+    ports.set_ports(vec![]);
+
+    assert!(eventually(Duration::from_secs(2), || connections
+        .status("kitchen")
+        == ConnectionStatus::NoDevice));
+    assert!(handler.is_reconnecting());
+    connections.shutdown();
+}
+
+#[test]
+fn the_checker_skips_a_handler_that_is_writing() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None), usb_port("COM4", None)]);
+    let connections = fast_manager(&ports);
+    connections.apply_devices(&[auto_device("kitchen", "COM3"), auto_device("bar", "COM4")]);
+    ports.set_write_mode(WriteMode::Hold);
+    let printer = connections.port("kitchen").unwrap();
+    let writer = std::thread::spawn(move || printer.write(b"x"));
+    assert!(ports.await_writes_started(1, Duration::from_secs(5)));
+    ports.set_ports(vec![]);
+
+    // The idle handler is noticed, so the checker is running and has been through the writing
+    // one. Several more intervals then pass with the write still held, and the writing handler
+    // must still be untouched.
+    assert!(eventually(Duration::from_secs(2), || connections
+        .status("bar")
+        == ConnectionStatus::NoDevice));
+    std::thread::sleep(TICK * 6);
+
+    assert_eq!(connections.status("kitchen"), ConnectionStatus::Connected);
+    ports.release_writes();
+    writer.join().unwrap().unwrap();
+    assert!(eventually(Duration::from_secs(2), || connections
+        .status("kitchen")
+        == ConnectionStatus::NoDevice));
+    connections.shutdown();
+}
+
+#[test]
+fn the_checker_checks_only_connected_handlers_and_never_lists() {
+    let ports = FakePorts::new(vec![usb_port("COM1", None), usb_port("COM2", None)]);
+    let connections = fast_manager(&ports);
+    let mut idle = device("bar", "COM9");
+    idle.serial.auto_connect = false;
+
+    connections.apply_devices(&[auto_device("a", "COM1"), auto_device("b", "COM2"), idle]);
+    let lists = ports.list_calls();
+    let before = ports.present_calls();
+    std::thread::sleep(TICK * 6);
+
+    assert_eq!(ports.list_calls(), lists);
+    let asked = ports.present_calls() - before;
+    // Two connected handlers per tick, at least four ticks in six intervals. No ceiling, because a
+    // loaded machine may run extra ticks but never fewer than this many.
+    assert!(asked >= 2 * 4, "present was asked {asked} times");
+    connections.shutdown();
+}
+
+#[test]
+fn shutdown_stops_the_presence_checker() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let connections = fast_manager(&ports);
+    connections.apply_devices(&[auto_device("kitchen", "COM3")]);
+    assert!(eventually(Duration::from_secs(2), || ports.present_calls() > 0));
+
+    connections.shutdown();
+
+    let after = ports.present_calls();
+    std::thread::sleep(TICK * 4);
+    assert_eq!(ports.present_calls(), after);
+}
+
+#[test]
+fn the_default_interval_does_not_delay_shutdown() {
+    let ports = FakePorts::new(vec![]);
+    let connections = manager(&ports);
+    let started = std::time::Instant::now();
+
+    connections.shutdown();
+
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 /// Linux has no DSR/DTR flow control. A printer configured for it still prints, without flow

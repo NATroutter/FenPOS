@@ -10,9 +10,10 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fenpos_agent::enums::Connection;
 use fenpos_agent::serial::bounded::{OutputQueue, write_within};
 use fenpos_agent::serial::platform_linux::FdQueue;
-use fenpos_agent::serial::sysfs::{UsbIdentity, usb_identity_in, usb_printers};
+use fenpos_agent::serial::sysfs::{UsbIdentity, node_present, usb_identity_in, usb_printers};
 use fenpos_agent::serial::system::OpenError;
 use fenpos_agent::serial::usb_linux::open_lp;
 
@@ -215,6 +216,90 @@ fn a_usb_printer_gets_no_serial_notice_for_leftover_flow_control() {
 
     settings.connection = Connection::UsbPrinter;
     assert_eq!(notice(&settings), None);
+}
+
+fn tty_entry(root: &Path, name: &str) {
+    fs::create_dir_all(root.join("class/tty").join(name)).unwrap();
+}
+
+fn tty_node(dev: &Path, name: &str) {
+    fs::create_dir_all(dev).unwrap();
+    fs::write(dev.join(name), b"").unwrap();
+}
+
+#[test]
+fn a_port_is_present_while_its_sysfs_entry_exists() {
+    let root = temp_root("present");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_entry(&sys, "ttyUSB0");
+    tty_node(&dev, "ttyUSB0");
+    class_entry(&sys, "lp0");
+    node(&dev, "lp0");
+
+    assert!(node_present(&sys, &dev, "ttyUSB0", Connection::Serial));
+    assert!(node_present(&sys, &dev, "usb/lp0", Connection::UsbPrinter));
+}
+
+#[test]
+fn a_port_whose_sysfs_entry_is_gone_is_absent_even_if_its_node_remains() {
+    let root = temp_root("unplugged");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_entry(&sys, "ttyUSB1");
+    class_entry(&sys, "lp1");
+    tty_node(&dev, "ttyUSB0");
+    node(&dev, "lp0");
+
+    assert!(!node_present(&sys, &dev, "ttyUSB0", Connection::Serial));
+    assert!(!node_present(&sys, &dev, "usb/lp0", Connection::UsbPrinter));
+}
+
+#[test]
+fn a_port_with_no_node_is_absent_even_if_its_sysfs_entry_remains() {
+    let root = temp_root("nonode");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_entry(&sys, "ttyUSB0");
+    class_entry(&sys, "lp0");
+    fs::create_dir_all(&dev).unwrap();
+
+    assert!(!node_present(&sys, &dev, "ttyUSB0", Connection::Serial));
+    assert!(!node_present(&sys, &dev, "usb/lp0", Connection::UsbPrinter));
+}
+
+#[test]
+fn without_sysfs_the_node_decides() {
+    let root = temp_root("nosys");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_node(&dev, "ttyUSB0");
+    node(&dev, "lp0");
+
+    assert!(node_present(&sys, &dev, "ttyUSB0", Connection::Serial));
+    assert!(node_present(&sys, &dev, "usb/lp0", Connection::UsbPrinter));
+    assert!(!node_present(&sys, &dev, "ttyUSB9", Connection::Serial));
+    assert!(!node_present(&sys, &dev, "usb/lp9", Connection::UsbPrinter));
+}
+
+#[test]
+fn a_name_of_the_wrong_shape_for_its_kind_is_absent() {
+    let root = temp_root("shape");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_node(&dev, "ttyUSB0");
+    node(&dev, "lp0");
+
+    assert!(!node_present(&sys, &dev, "usb/lp0", Connection::Serial));
+    assert!(!node_present(&sys, &dev, "ttyUSB0", Connection::UsbPrinter));
+    assert!(!node_present(
+        &sys,
+        &dev,
+        "usb/hiddev0",
+        Connection::UsbPrinter
+    ));
+    assert!(!node_present(&sys, &dev, "../ttyUSB0", Connection::Serial));
+    assert!(!node_present(&sys, &dev, "", Connection::Serial));
 }
 
 #[test]
