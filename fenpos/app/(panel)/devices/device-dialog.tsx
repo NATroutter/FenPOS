@@ -217,7 +217,7 @@ export function DeviceDialog({
 					<DialogDescription>
 						On <span className="font-mono">{agentName}</span>.{" "}
 						{canEditSettings
-							? "Pick the port the agent found. A serial printer's settings must match what it expects, and its manual or a label on the back usually says. A USB printer needs no serial settings."
+							? `${agentOnline && permits["devices:scan-ports"] ? "Pick the port the agent found. " : ""}A serial printer's settings must match what it expects, and its manual or a label on the back usually says. A USB printer needs no serial settings.`
 							: `What this printer resolves a variable to, in place of the install-wide value.`}
 					</DialogDescription>
 				</DialogHeader>
@@ -289,7 +289,7 @@ export function DeviceDialog({
 													onClick={() => setValues((current) => applyScannedPort(current, port))}
 													title={`${port.description}${port.serialNumber ? ` · ${port.serialNumber}` : ""}`}
 												>
-													{port.name}
+													{port.name}{" "}
 													<span className="font-sans text-[10.5px] opacity-60">
 														{CONNECTION_LABELS[port.connection]}
 													</span>

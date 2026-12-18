@@ -32,6 +32,7 @@ export interface DeviceCardData {
 	agentOnline: boolean;
 	name: string;
 	paused: boolean;
+	/** The link state the agent last reported for this printer, not how it is attached. The transport is `settings.connection`. */
 	connection: ConnectionStatus | null;
 	queueDepth: number | null;
 	settings: DeviceFormValues;
