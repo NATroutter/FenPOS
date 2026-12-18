@@ -476,7 +476,7 @@ impl Agent {
         }
 
         let connections = self.connections.clone();
-        blocking("Closing the serial ports", move || connections.shutdown()).await;
+        blocking("Closing the printer ports", move || connections.shutdown()).await;
 
         // A prompt may still be waiting with the terminal in raw mode, and it never returns now,
         // so the terminal is handed back as the console found it. Log lines then go straight to

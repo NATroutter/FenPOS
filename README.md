@@ -291,7 +291,7 @@ to 64 characters, gets a short hash after it so two printers never share a name.
 
 A printer unplugged while idle shows **No device** in the panel within a few seconds, without
 waiting for a job to fail on it. The agent checks every connected port about every 2 seconds, and
-with **Auto reconnect** on it starts retrying at once and picks the printer up again when it comes
+with **Auto reconnect** on it retries after the reconnect delay and picks the printer up again when it comes
 back.
 
 On Linux the check reads `/sys`, because a device node mapped into a container stays behind after
