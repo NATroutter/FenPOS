@@ -13,7 +13,7 @@ rooms from each other, and from the machine that talks to them.**
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
 [![Rust](https://img.shields.io/badge/Rust-agent-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![SQLite](https://img.shields.io/badge/SQLite-Prisma-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://www.prisma.io)
-[![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial-555555?style=flat-square)](#printing)
+[![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial%20%7C%20USB-555555?style=flat-square)](#printers)
 
 <br>
 
@@ -47,7 +47,7 @@ flowchart LR
     S -. "WebSocket<br/><b>agent dials out</b>" .-> A1["Agent · bar"]
     S -. "WebSocket" .-> A2["Agent · kitchen"]
     A1 --> P1["🖨 serial"]
-    A2 --> P2["🖨 serial"]
+    A2 --> P2["🖨 USB"]
 ```
 
 The server validates each request and compiles it before it reaches an agent, so bad input
@@ -105,7 +105,8 @@ the panel under **Agents**.
 map your printer under `devices:`.
 
 A USB printer-class device appears as `/dev/usb/lp0` and is mapped under `devices:` the same
-way as a serial port. It also needs the `lp` group (`gid 7` on Debian) under `group_add`.
+way as a serial port. It also needs the `lp` group (`gid 7` on Debian) under `group_add`. See
+[USB printers](#usb-printers).
 
 The container runs as uid 10001 and its directories are bind mounts, so they keep whatever
 owner the host gives them. Create them and hand them over first, or the agent cannot open its
@@ -127,8 +128,9 @@ docker compose -f compose.agent.yaml up -d
 
 > [!IMPORTANT]
 > **Agents are Linux-only in Docker.** Docker Desktop on Windows and macOS runs containers
-> inside a VM with no serial passthrough, so a COM port cannot be reached from a container at
-> all. Run the binary directly there (see [Pairing an agent](#pairing-an-agent)).
+> inside a VM with no serial or USB printer passthrough, so a COM port or USB printer cannot be
+> reached from a container at all. Run the binary directly there (see
+> [Pairing an agent](#pairing-an-agent)).
 
 ### 3 · Both on one machine
 
@@ -139,7 +141,9 @@ accepted only to loopback, so `http://fenpos:3000` over a Docker network would b
 you have a domain and a certificate, drop `network_mode` and point `FENPOS_SERVER` at your
 `https://` address instead.
 
-**[`compose.all-in-one.yaml`](compose.all-in-one.yaml)**
+**[`compose.all-in-one.yaml`](compose.all-in-one.yaml)**: map your printer under the agent's
+`devices:` as in [Agent only](#2--agent-only). A USB printer also needs the `lp` group (`gid 7`
+on Debian) under `group_add`. See [USB printers](#usb-printers).
 
 ```sh
 docker compose -f compose.all-in-one.yaml up -d fenpos      # server first
@@ -247,6 +251,56 @@ printer**. A USB printer needs no baud rate, parity, flow control, data bits or 
 
 ---
 
+## Printers
+
+Every printer has a connection type, **Serial** or **USB printer**.
+
+| Type | What it covers | In the panel |
+|---|---|---|
+| **Serial** | RS-232 ports and USB-serial adapters: `COM3`, `ttyUSB0`, `ttyS0` | The card shows the baud rate. The dialog asks for baud, data bits, stop bits, parity and flow control. |
+| **USB printer** | Printers that attach as a USB printer-class device rather than as a serial port: `usb/lp0`, `USB-0416-5011-ABC123` | The card shows **USB printer** in place of the baud. The dialog hides the serial settings, which such a printer has no use for. |
+
+The scan buttons in the dialog show each port's kind, and picking one sets the type to match, so
+the type only needs setting by hand for a port that was typed in. A printer whose type does not
+match the port it names is refused with an error that says so, for example `usb/lp0 is a USB
+printer port, but this device uses a serial connection`, and the agent does not keep retrying it.
+Change the type or the port to fix it.
+
+### USB printers
+
+**On Linux** the kernel's printer driver creates `/dev/usb/lp0`, `/dev/usb/lp1` and so on, and the
+agent lists them as `usb/lp0`, `usb/lp1`. The node belongs to the `lp` group (`gid 7` on Debian),
+so in Docker map the node and add that group:
+
+```yaml
+    devices:
+      - "/dev/usb/lp0:/dev/usb/lp0"
+    group_add:
+      - "7"
+```
+
+With `docker run` it is `--device /dev/usb/lp0 --group-add 7`.
+
+**On Windows** a USB printer is named `USB-VVVV-PPPP-<serial>` from its vendor id, product id and
+serial number. A printer that reports no serial number gets the instance id Windows assigned it in
+place of one, which stays the same as long as the printer goes back into the same USB port.
+Characters that cannot appear in a port name are dropped, and a serial that lost any, or was cut
+to 64 characters, gets a short hash after it so two printers never share a name.
+
+### Unplugged printers
+
+A printer unplugged while idle shows **No device** in the panel within a few seconds, without
+waiting for a job to fail on it. The agent checks every connected port about every 2 seconds, and
+with **Auto reconnect** on it starts retrying at once and picks the printer up again when it comes
+back.
+
+On Linux the check reads `/sys`, because a device node mapped into a container stays behind after
+its device is unplugged. Docker makes `/sys` visible to containers by default, so nothing needs
+adding. If `/sys` is hidden, the agent goes by the node alone, and an unplug in a container is then
+noticed only when the next job fails.
+
+---
+
 ## Printing
 
 Create a key under **API keys**, granting it the devices and permissions it needs. Keys are
@@ -329,9 +383,10 @@ secret signs every session out at once even though the account itself is unaffec
 password hash does not depend on it). The agent's `data/` holds only its identity. If you lose
 it, unpair and pair again with a fresh code.
 
-The Rust agent renames an existing Java agent's `data/agent.db` to `agent.db.migrated` on its first
-start. To roll back, pin the last Java image, `image: ghcr.io/natroutter/fenpos-agent:1.0.0`,
-rename `data/agent.db.migrated` back to `agent.db`, and delete `data/identity.json`. This works
+From 1.1.0 the agent is written in Rust, and on its first start it renames the 1.0.x Java agent's
+`data/agent.db` to `agent.db.migrated`. To roll back, pin the last Java image,
+`image: ghcr.io/natroutter/fenpos-agent:1.0.0`, rename `data/agent.db.migrated` back to
+`agent.db`, and delete `data/identity.json`. This works
 only if the agent was not unpaired while it ran the Rust image, because unpairing scrubs the old
 file. Upgrading again later migrates `agent.db` again, so the Rust agent picks up whatever identity
 the Java agent last held.
@@ -344,6 +399,18 @@ docker compose pull && docker compose up -d
 
 Images are tagged `latest`, the exact version, and `major.minor`, so you can pin as loosely
 or as tightly as you want.
+
+Upgrading from 1.0.x to 1.1.0 needs no configuration change, and the server and the agents can be
+upgraded in either order:
+
+- **A 1.1.0 server works with 1.0.x agents, and a 1.1.0 agent with a 1.0.x server.** An older
+  server sends no connection type, so a newer agent treats every printer as serial, which is all
+  that server can configure. An older agent cannot drive a USB printer, so a USB printer stays
+  unconnected until its agent is upgraded.
+- **The server's migration adds the connection type** to every printer at container start, and
+  every existing printer becomes **Serial**.
+- **Print queue poll (agents before 1.1.0)**, under **Settings → Connections**, only matters to
+  agents older than 1.1.0. A 1.1.0 agent starts a job as soon as it arrives.
 
 Two print limits changed before 1.0.0. Both matter only to an install that was running from
 `master` before the first release, and neither needs anything done to it by hand:
@@ -432,13 +499,30 @@ pnpm lint             # Biome
 pnpm build
 ```
 
-The agent needs a Rust toolchain:
+The agent needs Rust 1.95 or newer (`rust-version` in `agent/Cargo.toml`). The image builds with
+`rust:1.100.1-slim-trixie`.
 
 ```sh
 cd agent
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
 ```
+
+Some tests run only on the platform they cover, such as the USB printer and serial code for
+Linux or for Windows. On Windows, run the Linux half in a container from the repository root,
+with a named volume so the crate downloads are kept between runs:
+
+```sh
+docker run --rm -v "$PWD:/w" -v fenpos-cargo:/usr/local/cargo/registry \
+  -e CARGO_TARGET_DIR=/w/agent/target-linux -w /w rust:1-slim-trixie \
+  sh -c "rustup component add clippy && cargo clippy --manifest-path agent/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path agent/Cargo.toml"
+```
+
+`docker buildx bake agent` builds the agent image as `ghcr.io/natroutter/fenpos-agent:local`, and
+runs the tests inside the build when it builds for the machine's own platform. See
+[`agent/README.md`](agent/README.md) for loading it and copying it to a device.
 
 <details>
 <summary>Recovery and testing helpers</summary>
