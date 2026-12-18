@@ -11,9 +11,9 @@ rooms from each other, and from the machine that talks to them.**
 [![Agent image](https://img.shields.io/badge/ghcr.io-fenpos--agent-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/NATroutter/FenPOS/pkgs/container/fenpos-agent)
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
-[![Java](https://img.shields.io/badge/Java-25-ED8B00?style=flat-square&logo=openjdk&logoColor=white)](https://openjdk.org)
+[![Rust](https://img.shields.io/badge/Rust-agent-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![SQLite](https://img.shields.io/badge/SQLite-Prisma-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://www.prisma.io)
-[![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial-555555?style=flat-square)](#printing)
+[![ESC/POS](https://img.shields.io/badge/ESC%2FPOS-serial%20%7C%20USB-555555?style=flat-square)](#printers)
 
 <br>
 
@@ -33,7 +33,7 @@ FenPOS splits that into a **server** you run once and an **agent** you run at ea
 |  | What it does | Image |
 |---|---|---|
 | **Server** | Public API, admin panel, authentication, and every piece of persistent state | `ghcr.io/natroutter/fenpos` |
-| **Agent** | A small Java daemon that drives the printers physically attached to one machine | `ghcr.io/natroutter/fenpos-agent` |
+| **Agent** | A small Rust daemon that drives the printers physically attached to one machine | `ghcr.io/natroutter/fenpos-agent` |
 
 The agent **dials out** and holds the connection open, so a site needs no inbound port, no
 static address and no firewall change. An agent also has nothing listening, so there is no
@@ -47,7 +47,7 @@ flowchart LR
     S -. "WebSocket<br/><b>agent dials out</b>" .-> A1["Agent · bar"]
     S -. "WebSocket" .-> A2["Agent · kitchen"]
     A1 --> P1["🖨 serial"]
-    A2 --> P2["🖨 serial"]
+    A2 --> P2["🖨 USB"]
 ```
 
 The server validates each request and compiles it before it reaches an agent, so bad input
@@ -58,7 +58,7 @@ the printer.
 
 ## Quick start
 
-> **Docker is the supported way to run FenPOS.** The `pnpm` and `mvn` commands further down
+> **Docker is the supported way to run FenPOS.** The `pnpm` and `cargo` commands further down
 > are only for working on FenPOS itself.
 
 > [!IMPORTANT]
@@ -104,6 +104,10 @@ the panel under **Agents**.
 **[`compose.agent.yaml`](compose.agent.yaml)**: set `FENPOS_SERVER` and `FENPOS_PAIR_CODE`, and
 map your printer under `devices:`.
 
+A USB printer-class device appears as `/dev/usb/lp0` and is mapped under `devices:` the same
+way as a serial port. It also needs the `lp` group (`gid 7` on Debian) under `group_add`. See
+[USB printers](#usb-printers).
+
 The container runs as uid 10001 and its directories are bind mounts, so they keep whatever
 owner the host gives them. Create them and hand them over first, or the agent cannot open its
 store and refuses to start:
@@ -124,8 +128,9 @@ docker compose -f compose.agent.yaml up -d
 
 > [!IMPORTANT]
 > **Agents are Linux-only in Docker.** Docker Desktop on Windows and macOS runs containers
-> inside a VM with no serial passthrough, so a COM port cannot be reached from a container at
-> all. Run the jar directly on the JVM there.
+> inside a VM with no serial or USB printer passthrough, so a COM port or USB printer cannot be
+> reached from a container at all. Run the binary directly there (see
+> [Pairing an agent](#pairing-an-agent)).
 
 ### 3 · Both on one machine
 
@@ -136,7 +141,9 @@ accepted only to loopback, so `http://fenpos:3000` over a Docker network would b
 you have a domain and a certificate, drop `network_mode` and point `FENPOS_SERVER` at your
 `https://` address instead.
 
-**[`compose.all-in-one.yaml`](compose.all-in-one.yaml)**
+**[`compose.all-in-one.yaml`](compose.all-in-one.yaml)**: map your printer under the agent's
+`devices:` as in [Agent only](#2--agent-only). A USB printer also needs the `lp` group (`gid 7`
+on Debian) under `group_add`. See [USB printers](#usb-printers).
 
 ```sh
 docker compose -f compose.all-in-one.yaml up -d fenpos      # server first
@@ -214,10 +221,12 @@ environment:
   FENPOS_PAIR_CODE: AG7K-2M9P-X4TR
 ```
 
-**On bare metal**, use the agent's console:
+**On bare metal**, build the agent and use its console:
 
 ```sh
-java -jar fenpos-agent.jar
+cd agent
+cargo build --release
+./target/release/fenpos-agent          # .\target\release\fenpos-agent.exe on Windows
 pair https://fenpos.example.com AG7K-2M9P-X4TR
 ```
 
@@ -230,8 +239,65 @@ harmless, since codes are single-use and consumed when redeemed.
 > agent's credential, and over plain HTTP anyone on the path can read it. There is no flag to
 > turn this off.
 
-Once paired, add a printer under **Devices** (the serial port is chosen from a list the agent
-scans, not typed) and print a test page from its card.
+**The console in Docker** needs a terminal. Give the agent's service `stdin_open: true` and
+`tty: true`, or start it with `docker run -it`. Reach the console with
+`docker attach <container>` and leave it with Ctrl-P, then Ctrl-Q. Ctrl-C at the prompt only
+clears the line, so it does not stop the agent.
+
+Once paired, add a printer under **Devices** and print a test page from its card. The port is
+usually picked from a list of the serial ports and USB printer ports the agent scans, though
+it can also be typed. Picking a port sets the printer's connection to **Serial** or **USB
+printer**. A USB printer needs no baud rate, parity, flow control, data bits or stop bits.
+
+---
+
+## Printers
+
+Every printer has a connection type, **Serial** or **USB printer**.
+
+| Type | What it covers | In the panel |
+|---|---|---|
+| **Serial** | RS-232 ports and USB-serial adapters: `COM3`, `ttyUSB0`, `ttyS0` | The card shows the baud rate. The dialog asks for baud, data bits, stop bits, parity and flow control. |
+| **USB printer** | Printers that attach as a USB printer-class device rather than as a serial port: `usb/lp0`, `USB-0416-5011-ABC123` | The card shows **USB printer** in place of the baud. The dialog hides the serial settings, which such a printer has no use for. |
+
+The scan buttons in the dialog show each port's kind, and picking one sets the type to match, so
+the type only needs setting by hand for a port that was typed in. A printer whose type does not
+match the port it names is refused with an error that says so, for example `usb/lp0 is a USB
+printer port, but this device uses a serial connection`, and the agent does not keep retrying it.
+Change the type or the port to fix it.
+
+### USB printers
+
+**On Linux** the kernel's printer driver creates `/dev/usb/lp0`, `/dev/usb/lp1` and so on, and the
+agent lists them as `usb/lp0`, `usb/lp1`. The node belongs to the `lp` group (`gid 7` on Debian),
+so in Docker map the node and add that group:
+
+```yaml
+    devices:
+      - "/dev/usb/lp0:/dev/usb/lp0"
+    group_add:
+      - "7"
+```
+
+With `docker run` it is `--device /dev/usb/lp0 --group-add 7`.
+
+**On Windows** a USB printer is named `USB-VVVV-PPPP-<serial>` from its vendor id, product id and
+serial number. A printer that reports no serial number gets the instance id Windows assigned it in
+place of one, which stays the same as long as the printer goes back into the same USB port.
+Characters that cannot appear in a port name are dropped, and a serial that lost any, or was cut
+to 64 characters, gets a short hash after it so two printers never share a name.
+
+### Unplugged printers
+
+A printer unplugged while idle shows **No device** in the panel within a few seconds, without
+waiting for a job to fail on it. The agent checks every connected port about every 2 seconds, and
+with **Auto reconnect** on it retries after the reconnect delay and picks the printer up again when it comes
+back.
+
+On Linux the check reads `/sys`, because a device node mapped into a container stays behind after
+its device is unplugged. Docker makes `/sys` visible to containers by default, so nothing needs
+adding. If `/sys` is hidden, the agent goes by the node alone, and an unplug in a container is then
+noticed only when the next job fails.
 
 ---
 
@@ -324,7 +390,8 @@ docker compose pull && docker compose up -d
 ```
 
 Images are tagged `latest`, the exact version, and `major.minor`, so you can pin as loosely
-or as tightly as you want.
+or as tightly as you want. What a release changes, and anything it needs from an upgrade, is in
+its [release notes](https://github.com/NATroutter/FenPOS/releases).
 
 Two print limits changed before 1.0.0. Both matter only to an install that was running from
 `master` before the first release, and neither needs anything done to it by hand:
@@ -346,9 +413,9 @@ Two print limits changed before 1.0.0. Both matter only to an install that was r
   scan and no endpoint to post to.
 - **The agent container is locked down in the compose files.** It runs as a non-root user with
   every Linux capability dropped, `no-new-privileges` set, and a read-only root filesystem. The
-  only writable paths are its data and log directories and a small tmpfs holding the SQLite
-  driver's native library, so a foothold in the process has nowhere to leave anything that a
-  restart would pick up, and cannot rewrite the jar it runs from.
+  only writable paths are its data and log directories and a small tmpfs, so a foothold in the
+  process has nowhere to leave anything that a restart would pick up, and cannot rewrite the
+  binary it runs from.
 - **Strict TLS.** The agent validates the server's certificate against the system trust
   store, and there is no "trust all certificates" option in any form. There is no certificate
   pinning: an agent accepts any certificate a CA in its trust store has issued for the
@@ -413,13 +480,30 @@ pnpm lint             # Biome
 pnpm build
 ```
 
-The agent needs JDK 25:
+The agent needs Rust 1.95 or newer (`rust-version` in `agent/Cargo.toml`). The image builds with
+`rust:1.100.1-slim-trixie`.
 
 ```sh
 cd agent
-mvn test
-mvn package
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
 ```
+
+Some tests run only on the platform they cover, such as the USB printer and serial code for
+Linux or for Windows. On Windows, run the Linux half in a container from the repository root,
+with a named volume so the crate downloads are kept between runs:
+
+```sh
+docker run --rm -v "$PWD:/w" -v fenpos-cargo:/usr/local/cargo/registry \
+  -e CARGO_TARGET_DIR=/w/agent/target-linux -w /w rust:1-slim-trixie \
+  sh -c "rustup component add clippy && cargo clippy --manifest-path agent/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path agent/Cargo.toml"
+```
+
+`docker buildx bake agent` builds the agent image as `ghcr.io/natroutter/fenpos-agent:local`, and
+runs the tests inside the build when it builds for the machine's own platform. See
+[`agent/README.md`](agent/README.md) for loading it and copying it to a device.
 
 <details>
 <summary>Recovery and testing helpers</summary>
@@ -428,7 +512,7 @@ mvn package
 |---|---|
 | `pnpm auth:recover`<br>(`recover` in a container) | Acts on an account from the host, outside the panel, for when nobody can sign in. `--list` names the accounts, `--reset-password <email>` replaces a credential, `--clear-2fa <email>` drops an enrolment, `--unlock <email>` lifts a lockout, `--clear-allowlist` empties the address allowlist, and `--disable-challenge` switches the bot challenge off, leaving its keys in place. Reach for the last one when the sign-in page answers "That challenge could not be verified" no matter whose password is typed, which is what a site key Cloudflare refuses looks like from the outside. One command at a time, each writing an audit row. |
 | `pnpm db:reset` | Recreates the database from the migrations. Takes everything with it, including the account. The next start mints a fresh setup key and first-run setup runs again. Useful for re-testing that flow, but it is the heavy option: `auth:recover` above is what fixes a locked-out install without discarding agents, devices, keys and history. |
-| `pnpm agent:bundle-logo` | Re-dithers `public/fenpos-logo.png` at each paper width the agent bundles and writes the rasters into `agent/src/main/resources/bundled/`. The output is committed, so the agent builds with Maven alone. Run this only after changing the logo or the widths, and commit what it produces. |
+| `pnpm agent:bundle-logo` | Re-dithers `public/fenpos-logo.png` at each paper width the agent bundles and writes the rasters into `agent/assets/bundled/`. The output is committed, so the agent builds with Cargo alone. Run this only after changing the logo or the widths, and commit what it produces. |
 | `pnpm dev:clean` | Clears the `.next` dev cache and restarts. |
 
 If a page in `pnpm dev` renders but never becomes interactive (dead buttons, live values stuck

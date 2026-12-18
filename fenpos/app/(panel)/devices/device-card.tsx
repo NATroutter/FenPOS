@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardActions, CardContent, CardHeader } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
+import { CONNECTION_LABELS } from "@/lib/devices/connection";
 import type { ConnectionStatus } from "@/lib/domain/enums";
 
 /** A printer as this component needs it, serialised for the client boundary. */
@@ -31,6 +32,7 @@ export interface DeviceCardData {
 	agentOnline: boolean;
 	name: string;
 	paused: boolean;
+	/** The link state the agent last reported for this printer, not how it is attached. The transport is `settings.connection`. */
 	connection: ConnectionStatus | null;
 	queueDepth: number | null;
 	settings: DeviceFormValues;
@@ -111,7 +113,11 @@ export function DeviceCard({ device, permits }: { device: DeviceCardData; permit
 			<CardContent className="flex flex-1 flex-col gap-4 pt-4">
 				<dl className="grid grid-cols-2 gap-x-4 gap-y-3">
 					<Detail label="Port" value={device.settings.port} />
-					<Detail label="Baud" value={String(device.settings.baudRate)} />
+					{device.settings.connection === "USB_PRINTER" ? (
+						<Detail label="Connection" value={CONNECTION_LABELS.USB_PRINTER} />
+					) : (
+						<Detail label="Baud" value={String(device.settings.baudRate)} />
+					)}
 					<Detail label="Columns" value={String(device.settings.columns)} />
 					<Detail label="Codepage" value={device.settings.codepage} />
 					<Detail label="Queue" value={device.queueDepth === null ? "—" : String(device.queueDepth)} />

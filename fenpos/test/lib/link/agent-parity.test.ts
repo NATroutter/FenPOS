@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { IMAGE_LIMITS, JOB_LIMITS, MAX_FRAME_BYTES, MAX_OUTSTANDING_JOBS, WIRE_LIMITS } from "@/lib/link/protocol";
 
@@ -9,7 +9,7 @@ import { IMAGE_LIMITS, JOB_LIMITS, MAX_FRAME_BYTES, MAX_OUTSTANDING_JOBS, WIRE_L
  * is not a failed build: it is a job this server accepts and the agent then refuses, or worse,
  * one the agent accepts and should not have.
  *
- * This is a monorepo, so the Java file is right there to read. Reading it is cruder than
+ * This is a monorepo, so the Rust file is right there to read. Reading it is cruder than
  * generating both sides from one description, and much cheaper: the numbers are few, they change
  * rarely, and a mismatch here names exactly which one moved.
  *
@@ -21,44 +21,54 @@ import { IMAGE_LIMITS, JOB_LIMITS, MAX_FRAME_BYTES, MAX_OUTSTANDING_JOBS, WIRE_L
  * What this table cannot see is drift in meaning behind a number that hasn't moved. The frame cap
  * is the example worth naming: both sides must measure it in UTF-8 bytes rather than characters,
  * and this table would not notice if one side started counting characters while the declared
- * number stayed at 256 * 1024. Each side asserts that property in its own suite instead.
+ * number stayed where it is. Each side asserts that property in its own suite instead.
  */
-const CODEC = join(__dirname, "../../../../agent/src/main/java/fi/natroutter/fenpos/link/FrameCodec.java");
+const CODEC = fileURLToPath(new URL("../../../../agent/src/link/codec.rs", import.meta.url));
+
+/** The module the codec takes its raster dimension bounds from, written `model::NAME` there. */
+const MODEL = fileURLToPath(new URL("../../../../agent/src/markup/model.rs", import.meta.url));
 
 /**
- * Reads `static final int NAME = ...;` from the agent's codec, public or private. The right-hand
- * side is a literal, a multiplication of two or three literals, or a subtraction naming another
- * constant declared the same way, which covers every shape a bound takes there, including one
- * derived from another bound.
+ * Reads `const NAME: <integer type> = ...;` from the agent's codec, public or private, or from the
+ * markup model when the codec's own declaration is a path such as `model::MAX_WIDTH_DOTS`. The
+ * right-hand side is a literal (underscores allowed), a multiplication of literals, or a
+ * subtraction naming another constant declared the same way, which covers every shape a bound takes
+ * there, including one derived from another bound.
  */
-function agentBound(name: string): number {
-	const source = readFileSync(CODEC, "utf8");
-	const declaration = source.match(new RegExp(`(?:public|private) static final int ${name}\\s*=\\s*([^;]+);`));
+function agentBound(name: string, file: string = CODEC): number {
+	const source = readFileSync(file, "utf8")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\/\/.*$/gm, "");
+	const declaration = source.match(new RegExp(`const ${name}: (?:usize|u32|i32|u64)\\s*=\\s*([^;]+);`));
 	if (!declaration) {
-		throw new Error(`${name} is not declared in FrameCodec.java, or its declaration changed shape`);
+		throw new Error(`${name} is not declared in ${file}, or its declaration changed shape`);
 	}
-	return resolveExpression(declaration[1].trim());
+	return resolveExpression(declaration[1].trim(), file);
 }
 
-function resolveExpression(expression: string): number {
+function resolveExpression(expression: string, file: string): number {
 	const operands = expression.split(/\s*([-*])\s*/);
 	if (operands.length === 1) {
-		return resolveOperand(expression);
+		return resolveOperand(expression, file);
 	}
-	let value = resolveOperand(operands[0].trim());
+	let value = resolveOperand(operands[0].trim(), file);
 	for (let index = 1; index < operands.length; index += 2) {
 		const operator = operands[index];
-		const operand = resolveOperand(operands[index + 1].trim());
+		const operand = resolveOperand(operands[index + 1].trim(), file);
 		value = operator === "-" ? value - operand : value * operand;
 	}
 	return value;
 }
 
-function resolveOperand(token: string): number {
+function resolveOperand(token: string, file: string): number {
 	if (/^[0-9_]+$/.test(token)) {
 		return Number(token.replace(/_/g, ""));
 	}
-	return agentBound(token);
+	const qualified = token.match(/^model::(\w+)$/);
+	if (qualified) {
+		return agentBound(qualified[1], MODEL);
+	}
+	return agentBound(token, file);
 }
 
 describe("the agent's bounds match this protocol", () => {

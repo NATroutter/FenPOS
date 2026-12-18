@@ -71,6 +71,10 @@ export function isTerminalJobStatus(status: JobStatus): boolean {
 	return TERMINAL_JOB_STATUSES.includes(status);
 }
 
+/** How a printer is attached. Mirrors `Connection` in the agent. */
+export const Connection = closedSet(["SERIAL", "USB_PRINTER"] as const);
+export type Connection = (typeof Connection.values)[number];
+
 /** Mirrors `ConnectionStatus` in the agent. Only CONNECTED can accept work. */
 export const ConnectionStatus = closedSet(["CONNECTED", "DISCONNECTED", "NO_DEVICE", "FAILED_TO_CONNECT"] as const);
 export type ConnectionStatus = (typeof ConnectionStatus.values)[number];

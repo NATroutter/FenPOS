@@ -1,0 +1,59 @@
+[package]
+name = "fenpos-agent"
+version = "1.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rand = { version = "0.10.5", default-features = false, features = ["sys_rng"] }
+regex = { version = "1.13.2", default-features = false, features = ["std"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+# No file history: the console keeps what was typed in memory only, so a pairing code typed at it
+# never reaches the disk. With signal-hook the editor watches only window resizes and never
+# replaces the SIGINT handler, which would otherwise be swapped out and back around every prompt.
+rustyline = { version = "19", default-features = false, features = ["signal-hook"] }
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+serialport = { version = "4", default-features = false }
+tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "poll", "term"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Devices_Communication",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Registry"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Unwinding, so a panic while handling one frame or rendering one job is caught and logged and the
+# other queues keep printing, rather than the whole process ending mid-job.
+panic = "unwind"
+strip = true
+opt-level = "s"

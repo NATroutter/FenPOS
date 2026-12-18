@@ -410,7 +410,7 @@ async function main(): Promise<void> {
 		// --- Devices ------------------------------------------------------------------------
 
 		// Deliberately varied, because most layout problems only appear when two rows disagree:
-		// 80mm beside 58mm, wrapping on beside off, one paused.
+		// 80mm beside 58mm, wrapping on beside off, serial beside USB, one paused.
 		const kitchenMain = await prisma.device.create({
 			data: {
 				agentId: kitchen.id,
@@ -429,7 +429,8 @@ async function main(): Promise<void> {
 			data: {
 				agentId: kitchen.id,
 				name: "labels",
-				port: "/dev/ttyUSB1",
+				port: "usb/lp0",
+				connection: "USB_PRINTER",
 				columns: 32,
 				codepage: "CP437",
 				defaultWrap: false,
@@ -984,7 +985,7 @@ async function main(): Promise<void> {
 			["WARN", "Reconnecting after a dropped link"],
 			["WARN", "Printer reported the paper is low"],
 			["ERROR", "Write timed out after 5000ms"],
-			["ERROR", "Port /dev/ttyUSB1 disappeared"],
+			["ERROR", "Port usb/lp0 disappeared while idle"],
 		] as const;
 
 		const agentIds = [kitchen.id, bar.id] as const;

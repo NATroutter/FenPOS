@@ -4,7 +4,7 @@ import { ditherToRaster, type ImageRaster } from "../lib/assets/dither";
 
 /**
  * Dithers the FenPOS logo at each paper width the agent bundles, and writes the rasters into the
- * agent's resources.
+ * agent's `assets/bundled` directory.
  *
  * Usage:
  *   pnpm agent:bundle-logo
@@ -29,7 +29,7 @@ import { ditherToRaster, type ImageRaster } from "../lib/assets/dither";
  * **Idempotent.** Re-running produces identical bytes and rewrites nothing that has not changed;
  * a raster for a width no longer in {@link BUNDLED_WIDTHS} is deleted, so the directory is exactly
  * what this script says it should be. The output is committed, because the agent must build with
- * Maven alone and nobody building it should need this package's toolchain.
+ * Cargo alone and nobody building it should need this package's toolchain.
  */
 
 /**
@@ -41,7 +41,7 @@ import { ditherToRaster, type ImageRaster } from "../lib/assets/dither";
  * column count a device is created with in `device-service.ts`. They are also the widths of the
  * devices this install runs.
  *
- * Nothing else is bundled on purpose. Every extra width is bytes in the jar for a paper size
+ * Nothing else is bundled on purpose. Every extra width is bytes in the agent binary for a paper size
  * nobody here has evidence of anyone using, and a width that is not bundled is not a failure: the
  * test page simply prints one block fewer. Add a width when a device turns up that needs it.
  */
@@ -50,13 +50,13 @@ const BUNDLED_WIDTHS = [384, 504, 576] as const;
 /** The image dithered. The application's own logo, which is why it may ship inside the agent. */
 const SOURCE = path.join(__dirname, "..", "public", "fenpos-logo.png");
 
-/** Where the agent reads them from, as a classpath resource directory. */
-const OUT_DIR = path.join(__dirname, "..", "..", "agent", "src", "main", "resources", "bundled");
+/** Where the agent reads them from: `include_str!` in its `src/print/bundled.rs` embeds these files. */
+const OUT_DIR = path.join(__dirname, "..", "..", "agent", "assets", "bundled");
 
-/** The basename every bundled raster shares, before its width. Mirrors `BundledImages.java`. */
+/** The basename every bundled raster shares, before its width. Mirrors `bundled.rs`. */
 const PREFIX = "fenpos-logo-";
 
-/** The extension every bundled raster has. Mirrors `BundledImages.java`. */
+/** The extension every bundled raster has. Mirrors `bundled.rs`. */
 const SUFFIX = ".raster";
 
 /**
@@ -73,13 +73,9 @@ const WRAP = 76;
 /**
  * Renders a raster in the bundled format.
  *
- * **Text, not binary, and not by preference.** `agent/pom.xml` filters the whole of
- * `src/main/resources` (`<filtering>true</filtering>`), which copies every resource through the
- * property substituter as text — `build.properties` needs that, and the pom is not this change's
- * to alter. Filtering a binary file corrupts it. The repository's `.gitattributes` normalises every
- * tracked file to LF for the same "nothing here is binary" reason. Base64 survives both: its
- * alphabet contains neither of Maven's `${…}` and `@…@` delimiters, and it is invariant under every
- * ASCII-compatible encoding the filter might pick.
+ * **Text, not binary.** The repository's `.gitattributes` normalises every tracked file to LF because
+ * nothing here is binary, and the agent embeds these files with `include_str!`, which needs valid
+ * UTF-8. Base64 survives both and is invariant under every ASCII-compatible encoding.
  *
  * The format is three parts, each on its own line or lines:
  *

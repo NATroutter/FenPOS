@@ -409,8 +409,10 @@ model Device {
   agentId String @map("agent_id")
   name    String
 
-  // --- Serial transport ---
+  // --- Transport ---
   port                  String
+  /// SERIAL | USB_PRINTER
+  connection            String  @default("SERIAL") @map("connection")
   baudRate              Int     @default(9600) @map("baud_rate")
   dataBits              Int     @default(8) @map("data_bits")
   stopBits              Int     @default(1) @map("stop_bits")

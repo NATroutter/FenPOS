@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
 	agentSettingsSchema,
 	configSyncSchema,
+	deviceConfigSchema,
 	directiveSchema,
 	FrameTooLargeError,
 	IMAGE_LIMITS,
@@ -14,6 +14,7 @@ import {
 	MAX_FRAME_BYTES,
 	PROTOCOL_VERSION,
 	parseAgentFrame,
+	portsResultSchema,
 	serialiseServerFrame,
 } from "@/lib/link/protocol";
 
@@ -342,11 +343,53 @@ describe("serialiseServerFrame", () => {
 					codepage: "CP858",
 					paused: false,
 					maxQueueDepth: 100,
+					connection: "SERIAL",
 				},
 			],
 			assets: [],
 		});
 		expect(JSON.parse(text).devices[0].codepage).toBe("CP858");
+	});
+});
+
+describe("connection on the wire", () => {
+	const scanEntry = { name: "COM3", description: "", vendorId: 0, productId: 0, serialNumber: "" };
+	const scan = (entry: Record<string, unknown>) => ({ type: "ports.result", requestId: "r1", ports: [entry] });
+
+	it("a scan entry from an older agent is serial", () => {
+		const parsed = portsResultSchema.parse(scan(scanEntry));
+		expect(parsed.ports[0]?.connection).toBe("SERIAL");
+	});
+
+	it("keeps a USB printer scan entry", () => {
+		const parsed = portsResultSchema.parse(scan({ ...scanEntry, connection: "USB_PRINTER" }));
+		expect(parsed.ports[0]?.connection).toBe("USB_PRINTER");
+	});
+
+	it("refuses an unknown connection on a scan entry", () => {
+		expect(() => portsResultSchema.parse(scan({ ...scanEntry, connection: "NETWORK" }))).toThrow();
+	});
+
+	it("requires a connection on a device the server sends", () => {
+		const device = {
+			name: "kitchen",
+			port: "COM3",
+			baudRate: 9600,
+			dataBits: 8,
+			stopBits: 1,
+			parity: "NONE",
+			flowControl: "NONE",
+			writeTimeoutMs: 5000,
+			autoConnect: true,
+			autoReconnect: true,
+			reconnectDelaySeconds: 5,
+			columns: 42,
+			codepage: "CP858",
+			paused: false,
+			maxQueueDepth: 100,
+		};
+		expect(deviceConfigSchema.safeParse(device).success).toBe(false);
+		expect(deviceConfigSchema.safeParse({ ...device, connection: "SERIAL" }).success).toBe(true);
 	});
 });
 
@@ -409,19 +452,17 @@ describe("configSyncSchema", () => {
 });
 
 /**
- * Guards `jobSettingsSchema` and `agentSettingsSchema` against the bounds `FrameCodec`'s
- * `readJobSettings` and `readAgentSettings` restate on the agent.
+ * Guards `jobSettingsSchema` and `agentSettingsSchema` against the bounds `read_jobs` and
+ * `read_agent` in the agent's `link/codec.rs` restate.
  *
  * The duplication is deliberate — a receiver that trusted the sender's own validation would not
  * have validated anything — but it means the same names and numbers exist in two languages with
  * nothing keeping them in sync. A bound edited on one side only produces a settings value the
- * server accepts and the agent silently reinterprets, or refuses outright, so the Java source is
+ * server accepts and the agent silently reinterprets, or refuses outright, so the Rust source is
  * parsed and compared directly rather than trusting the two files to agree by inspection. Mirrors
- * the approach `test/lib/domain/enums.test.ts` takes against the Java enums.
+ * the approach `test/lib/domain/enums.test.ts` takes against the Rust enums.
  */
-const FRAME_CODEC_DIR = fileURLToPath(
-	new URL("../../../../agent/src/main/java/fi/natroutter/fenpos/link/", import.meta.url),
-);
+const FRAME_CODEC = fileURLToPath(new URL("../../../../agent/src/link/codec.rs", import.meta.url));
 
 interface RestatedBound {
 	min: number;
@@ -429,26 +470,26 @@ interface RestatedBound {
 }
 
 /**
- * Extracts the field names and bounds a private `FrameCodec` reader method restates from its
+ * Extracts the field names and bounds a private codec reader function restates from its
  * schema counterpart.
  *
- * Scoped to the method body rather than the whole file, so a `requireBoundedInt` call anywhere
- * else in `FrameCodec.java` — including the other reader this same file guards — cannot be
- * mistaken for one of this method's fields. Shared by the `jobSettingsSchema` and
- * `agentSettingsSchema` parity checks below, parameterised on the method's name and the name of
- * the `JsonObject` parameter its `requireBoundedInt` calls read from.
+ * Scoped to the function body rather than the whole file, so a `require_bounded_int` call anywhere
+ * else in `codec.rs` (including the other reader this same file guards) cannot be
+ * mistaken for one of this function's fields. Shared by the `jobSettingsSchema` and
+ * `agentSettingsSchema` parity checks below, parameterised on the function's name and the name of
+ * the parameter its `require_bounded_int` calls read from.
  *
- * @param methodName    the private static method to read, e.g. `readJobSettings`
- * @param parameterName the `JsonObject` parameter name that method's `requireBoundedInt` calls use
+ * @param functionName  the private function to read, e.g. `read_jobs`
+ * @param parameterName the parameter name that function's `require_bounded_int` calls use
  */
-function javaRestatedBounds(methodName: string, parameterName: string): Record<string, RestatedBound> {
-	const source = readFileSync(join(FRAME_CODEC_DIR, "FrameCodec.java"), "utf8")
+function rustRestatedBounds(functionName: string, parameterName: string): Record<string, RestatedBound> {
+	const source = readFileSync(FRAME_CODEC, "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\/\/.*$/gm, "");
 
-	const signature = source.search(new RegExp(`private static \\w+ ${methodName}\\(`));
+	const signature = source.search(new RegExp(`\\bfn ${functionName}\\(`));
 	if (signature === -1) {
-		throw new Error(`${methodName} not found in FrameCodec.java`);
+		throw new Error(`${functionName} not found in codec.rs`);
 	}
 
 	const bodyStart = source.indexOf("{", signature);
@@ -465,13 +506,13 @@ function javaRestatedBounds(methodName: string, parameterName: string): Record<s
 		}
 	}
 	if (bodyEnd === -1) {
-		throw new Error(`${methodName} has no closing brace`);
+		throw new Error(`${functionName} has no closing brace`);
 	}
 	const body = source.slice(bodyStart, bodyEnd);
 
 	const bounds: Record<string, RestatedBound> = {};
 	const pattern = new RegExp(
-		`requireBoundedInt\\(\\s*${parameterName},\\s*"(\\w+)",\\s*([\\d_]+),\\s*([\\d_]+)\\s*\\)`,
+		`require_bounded_int\\(\\s*${parameterName},\\s*"(\\w+)",\\s*([\\d_]+),\\s*([\\d_]+)\\s*\\)`,
 		"g",
 	);
 	for (const match of body.matchAll(pattern)) {
@@ -481,31 +522,33 @@ function javaRestatedBounds(methodName: string, parameterName: string): Record<s
 	return bounds;
 }
 
-describe("job settings bounds match FrameCodec.readJobSettings", () => {
-	const javaBounds = javaRestatedBounds("readJobSettings", "jobs");
+describe("job settings bounds match read_jobs in the agent's codec", () => {
+	const agentBounds = rustRestatedBounds("read_jobs", "jobs");
 	const tsFields = jobSettingsSchema.shape;
 
 	it("restates exactly the three fields jobSettingsSchema declares", () => {
-		expect(Object.keys(javaBounds).sort()).toEqual(Object.keys(tsFields).sort());
+		expect(Object.keys(agentBounds).sort()).toEqual(Object.keys(tsFields).sort());
 	});
 
-	it.each(Object.keys(tsFields))("%s's bounds match between the schema and FrameCodec", (field) => {
+	it.each(Object.keys(tsFields))("%s's bounds match between the schema and the agent's codec", (field) => {
 		const tsField = tsFields[field as keyof typeof tsFields];
-		const javaBound = javaBounds[field];
+		const agentBound = agentBounds[field];
 
-		expect(javaBound, `FrameCodec.readJobSettings does not restate "${field}"`).toBeDefined();
-		expect(javaBound.min, `min for "${field}": schema says ${tsField.minValue}, FrameCodec says ${javaBound.min}`).toBe(
-			tsField.minValue,
-		);
-		expect(javaBound.max, `max for "${field}": schema says ${tsField.maxValue}, FrameCodec says ${javaBound.max}`).toBe(
-			tsField.maxValue,
-		);
+		expect(agentBound, `read_jobs in agent/src/link/codec.rs does not restate "${field}"`).toBeDefined();
+		expect(
+			agentBound.min,
+			`min for "${field}": schema says ${tsField.minValue}, the codec says ${agentBound.min}`,
+		).toBe(tsField.minValue);
+		expect(
+			agentBound.max,
+			`max for "${field}": schema says ${tsField.maxValue}, the codec says ${agentBound.max}`,
+		).toBe(tsField.maxValue);
 	});
 
 	it("parses the known method correctly, so an empty result cannot pass silently", () => {
 		// Without this, a regex that matched nothing would make the checks above vacuously pass
 		// against an equally empty set.
-		expect(javaBounds).toEqual({
+		expect(agentBounds).toEqual({
 			retentionMinutes: { min: 1, max: 40_320 },
 			maxRecords: { min: 100, max: 1_000_000 },
 			shutdownGraceSeconds: { min: 1, max: 300 },
@@ -514,34 +557,36 @@ describe("job settings bounds match FrameCodec.readJobSettings", () => {
 });
 
 /**
- * Guards `agentSettingsSchema` against the bounds `FrameCodec.readAgentSettings` restates on the
- * agent — the same parity check as above, applied to the three settings that ride the same frame.
+ * Guards `agentSettingsSchema` against the bounds `read_agent` restates in the agent's codec
+ * and is the same parity check as above, applied to the three settings that ride the same frame.
  */
-describe("agent settings bounds match FrameCodec.readAgentSettings", () => {
-	const javaBounds = javaRestatedBounds("readAgentSettings", "agent");
+describe("agent settings bounds match read_agent in the agent's codec", () => {
+	const agentBounds = rustRestatedBounds("read_agent", "agent");
 	const tsFields = agentSettingsSchema.shape;
 
 	it("restates exactly the three fields agentSettingsSchema declares", () => {
-		expect(Object.keys(javaBounds).sort()).toEqual(Object.keys(tsFields).sort());
+		expect(Object.keys(agentBounds).sort()).toEqual(Object.keys(tsFields).sort());
 	});
 
-	it.each(Object.keys(tsFields))("%s's bounds match between the schema and FrameCodec", (field) => {
+	it.each(Object.keys(tsFields))("%s's bounds match between the schema and the agent's codec", (field) => {
 		const tsField = tsFields[field as keyof typeof tsFields];
-		const javaBound = javaBounds[field];
+		const agentBound = agentBounds[field];
 
-		expect(javaBound, `FrameCodec.readAgentSettings does not restate "${field}"`).toBeDefined();
-		expect(javaBound.min, `min for "${field}": schema says ${tsField.minValue}, FrameCodec says ${javaBound.min}`).toBe(
-			tsField.minValue,
-		);
-		expect(javaBound.max, `max for "${field}": schema says ${tsField.maxValue}, FrameCodec says ${javaBound.max}`).toBe(
-			tsField.maxValue,
-		);
+		expect(agentBound, `read_agent in agent/src/link/codec.rs does not restate "${field}"`).toBeDefined();
+		expect(
+			agentBound.min,
+			`min for "${field}": schema says ${tsField.minValue}, the codec says ${agentBound.min}`,
+		).toBe(tsField.minValue);
+		expect(
+			agentBound.max,
+			`max for "${field}": schema says ${tsField.maxValue}, the codec says ${agentBound.max}`,
+		).toBe(tsField.maxValue);
 	});
 
 	it("parses the known method correctly, so an empty result cannot pass silently", () => {
 		// Without this, a regex that matched nothing would make the checks above vacuously pass
 		// against an equally empty set.
-		expect(javaBounds).toEqual({
+		expect(agentBounds).toEqual({
 			statusIntervalSeconds: { min: 5, max: 300 },
 			evictionIntervalSeconds: { min: 10, max: 3_600 },
 			queuePollMs: { min: 20, max: 2_000 },

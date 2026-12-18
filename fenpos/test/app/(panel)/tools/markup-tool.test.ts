@@ -26,27 +26,28 @@ vi.mock("@/lib/auth/require-session", () => ({
 const { preview } = await import("@/app/(panel)/tools/actions");
 
 /**
- * The one invariant the "Device test page" example carries: it must say what `TestPage.java` says.
+ * The one invariant the "Device test page" example carries: it must say what `test_page.rs` says.
  *
  * The example exists so an operator can hold this editor's preview against the page the agent
  * actually prints and have the difference mean something. The moment the two drift, the comparison
  * is worthless and — worse — silently worthless, because both still render.
  *
- * **What this checks and what it cannot.** Every string literal `TestPage.java` writes into its
- * `data` array, and the payloads it interpolates, must appear in this example. That catches the
- * realistic drift, which is a change made to the Java page and forgotten here: a retitled block, a
+ * **What this checks and what it cannot.** Every string literal `test_page.rs` writes into its
+ * `data` lines, split around the values it interpolates, and the payloads it interpolates, must
+ * appear in this example. That catches the
+ * realistic drift, which is a change made to the Rust page and forgotten here: a retitled block, a
  * different QR payload, a tag added or renamed. It is a text comparison across two languages, not
- * an execution of either, so it cannot catch everything — a line *removed* from the Java page
+ * an execution of either, so it cannot catch everything: a line *removed* from the Rust page
  * leaves nothing behind to look for, and the parts the two sides compute rather than quote (the
  * ruler, the device's own name, the codepage sample) are outside it by construction. Those are
- * covered on the Java side by `TestPageTest` and are documented here as the gap they are.
+ * covered on the agent side by its `test_page` tests and are documented here as the gap they are.
  */
 
-/** `TestPage.java`, which is the source of truth for what the page contains. */
-const TEST_PAGE = readFileSync("../agent/src/main/java/fi/natroutter/fenpos/print/TestPage.java", "utf8");
+/** `test_page.rs`, which is the source of truth for what the page contains. */
+const TEST_PAGE = readFileSync("../agent/src/print/test_page.rs", "utf8");
 
-/** `BundledImages.java`, which owns the name of the image the page prints. */
-const BUNDLED_IMAGES = readFileSync("../agent/src/main/java/fi/natroutter/fenpos/print/BundledImages.java", "utf8");
+/** `bundled.rs`, which owns the name of the image the page prints. */
+const BUNDLED_IMAGES = readFileSync("../agent/src/print/bundled.rs", "utf8");
 
 /** This file's own source, since `EXAMPLES` is private to the module. */
 const MARKUP_TOOL = readFileSync("app/(panel)/tools/markup-tool.tsx", "utf8");
@@ -81,23 +82,33 @@ const EXAMPLE = (() => {
 	return EXAMPLES_SOURCE.slice(from, to);
 })();
 
-/** Every string literal `TestPage.java` adds to its `data` array. */
+/**
+ * Every fixed piece of text `test_page.rs` writes into the page.
+ *
+ * Read from `body_for` only, up to the point it serialises the lines. A literal that interpolates a
+ * value (`{QR_CONTENT}`, `{}`) is cut at each placeholder, so what is compared is the text around
+ * the value rather than the placeholder itself.
+ */
 function elementLiterals(): string[] {
+	const from = TEST_PAGE.indexOf("pub fn body_for(");
+	const to = TEST_PAGE.indexOf("let data =", from);
+	expect(from, "body_for is no longer declared in test_page.rs").toBeGreaterThan(-1);
+	expect(to, "body_for no longer ends by serialising its lines").toBeGreaterThan(from);
+
 	const found: string[] = [];
-	for (const line of TEST_PAGE.split("\n")) {
-		if (!line.includes("lines.add(")) {
-			continue;
-		}
-		for (const [, literal] of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
-			found.push(literal);
+	for (const [, literal] of TEST_PAGE.slice(from, to).matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+		for (const piece of literal.split(/\{[^}]*\}/)) {
+			if (piece.length > 0) {
+				found.push(piece);
+			}
 		}
 	}
 	return found;
 }
 
-/** The value of a `private static final String` in a Java source. */
-function javaConstant(source: string, name: string): string {
-	const match = source.match(new RegExp(`${name}\\s*=\\s*\\n?\\s*"([^"]*)"`));
+/** The value of a `const NAME: &str = "…";` in a Rust source. */
+function rustConstant(source: string, name: string): string {
+	const match = source.match(new RegExp(`const ${name}: &str\\s*=\\s*"([^"]*)";`));
 	expect(match, `${name} is not a plain string constant any more`).not.toBeNull();
 	return (match as RegExpMatchArray)[1];
 }
@@ -125,9 +136,9 @@ function tsTemplateConstant(name: string): string {
  * `ruler`, copied from the module because it is private to it.
  *
  * A copy is acceptable here for the same reason the text comparisons above are: what this file
- * checks is the example, and the ruler is one of the parts `TestPage.java` and this both *compute*
- * rather than quote — already outside the comparison by construction, and covered on the Java side
- * by `TestPageTest`.
+ * checks is the example, and the ruler is one of the parts `test_page.rs` and this both *compute*
+ * rather than quote, and so already outside the comparison by construction, and covered on the agent side
+ * by its `test_page` tests.
  */
 function ruler(columns: number): string {
 	let out = "";
@@ -241,7 +252,7 @@ function exampleMarkup(label: string, device: { deviceName: string; columns: num
 }
 
 describe("the Device test page example", () => {
-	it("writes every line TestPage.java writes", () => {
+	it("writes every line test_page.rs writes", () => {
 		const literals = elementLiterals();
 
 		// A backslash would mean the literals need unescaping before they can be compared, which
@@ -250,13 +261,13 @@ describe("the Device test page example", () => {
 		expect(literals.length).toBeGreaterThan(10);
 
 		for (const literal of literals) {
-			expect(EXAMPLE, `TestPage.java writes ${JSON.stringify(literal)} and this example does not`).toContain(literal);
+			expect(EXAMPLE, `test_page.rs writes ${JSON.stringify(literal)} and this example does not`).toContain(literal);
 		}
 	});
 
 	it("carries the same symbol payloads", () => {
 		for (const name of ["QR_CONTENT", "BARCODE_CONTENT", "PDF417_CONTENT"]) {
-			expect(EXAMPLE, `${name} has drifted`).toContain(javaConstant(TEST_PAGE, name));
+			expect(EXAMPLE, `${name} has drifted`).toContain(rustConstant(TEST_PAGE, name));
 		}
 	});
 
@@ -264,7 +275,7 @@ describe("the Device test page example", () => {
 	 * The bug this example used to carry: loading it and pressing Preview reported
 	 * `line 23  unknown_asset  There is no image called 'fenpos'.`
 	 *
-	 * The panel could not reach the rasters bundled in the agent's jar, so the one example that
+	 * The panel could not reach the rasters bundled in the agent's binary, so the one example that
 	 * exists to be compared against real paper could not be rendered at all. It now resolves the
 	 * reserved name from `public/fenpos-logo.png` through the same ditherer, and this drives the
 	 * very server action the button calls, over the example's own elements.
@@ -298,10 +309,10 @@ describe("the Device test page example", () => {
 	});
 
 	it("names the image the agent bundles", () => {
-		// The name is a constant on both sides — `BundledImages.NAME` there and `BUNDLED_LOGO`
-		// here — so it is not among the literals above and has to be matched through its
+		// The name is a constant on both sides, `bundled::NAME` there and `BUNDLED_LOGO`
+		// here, so it is not among the literals above and has to be matched through its
 		// declaration. The example is checked separately for actually using it.
-		expect(MARKUP_TOOL).toContain(`const BUNDLED_LOGO = "${javaConstant(BUNDLED_IMAGES, "NAME")}"`);
+		expect(MARKUP_TOOL).toContain(`const BUNDLED_LOGO = "${rustConstant(BUNDLED_IMAGES, "NAME")}"`);
 		expect(EXAMPLE).toMatch(/<image>\$\{BUNDLED_LOGO\}<\/image>/);
 	});
 });

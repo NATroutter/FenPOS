@@ -12,12 +12,12 @@ import { ditherToRaster } from "@/lib/assets/dither";
  * else, and a logo printed from the test page and the same logo uploaded as an asset would come off
  * the paper differently. So this re-runs the real ditherer over the real source and compares.
  *
- * It also reads the committed files exactly as `BundledImages.java` does, which is the only check
+ * It also reads the committed files exactly as `bundled.rs` does, which is the only check
  * on this side that the format survives being written, committed and read back.
  */
 
 /** Where the committed rasters live, from this package's root. */
-const BUNDLED = path.join("..", "agent", "src", "main", "resources", "bundled");
+const BUNDLED = path.join("..", "agent", "assets", "bundled");
 
 /** The image they are dithered from. */
 const SOURCE = readFileSync(path.join("public", "fenpos-logo.png"));
@@ -63,7 +63,7 @@ describe("the bundled logo rasters", () => {
 	it.each(committed())("states a size its dots agree with in $file", ({ file }) => {
 		const stored = read(file);
 
-		// The same arithmetic `Directive.Image` applies on the agent, checked here so a bad commit
+		// The same arithmetic `Image::new` applies on the agent, checked here so a bad commit
 		// fails in this suite rather than behind a printer.
 		expect(stored.packed.length).toBe(Math.ceil(stored.widthDots / 8) * stored.heightDots);
 	});

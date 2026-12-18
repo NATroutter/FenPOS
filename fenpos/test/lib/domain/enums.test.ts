@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
 	Align,
 	Codepage,
+	Connection,
 	ConnectionStatus,
 	FlowControl,
 	Font,
@@ -16,76 +16,69 @@ import {
 } from "@/lib/domain/enums";
 
 /**
- * Guards the TypeScript value sets against the Java enums they mirror.
+ * Guards the TypeScript value sets against the Rust enums they mirror.
  *
  * This is the failure these tests exist for: the server accepts a value the agent cannot
  * parse, so a job is acknowledged with a 202 and then dies on the far side of the link.
- * Reviewing two files in different languages does not reliably catch that, so the Java
- * sources are parsed and compared directly.
+ * Reviewing two files in different languages does not reliably catch that, so the Rust
+ * source is parsed and compared directly. The strings `wire()` returns are the contract.
  */
 
-const ENUM_DIR = fileURLToPath(new URL("../../../../agent/src/main/java/fi/natroutter/fenpos/enums/", import.meta.url));
+const ENUMS_SOURCE = fileURLToPath(new URL("../../../../agent/src/enums.rs", import.meta.url));
 
 /**
- * Extracts the constant names declared by a Java enum.
+ * Extracts the wire names declared by a `wire_enum!` block in the agent's enums module.
  *
- * Comments are stripped first so that prose mentioning a removed constant cannot make a
- * stale set look correct. The constant list ends at the first semicolon for enums carrying
- * fields, and at the closing brace for plain ones.
+ * Comments are stripped first so that prose mentioning a removed variant cannot make a
+ * stale set look correct. Each variant is declared as `Variant => "WIRE_NAME"`.
  *
- * @param fileName the enum source file, relative to the agent enums package
- * @returns the declared constant names in declaration order
+ * @param enumName the Rust enum name, as written in the `wire_enum!` invocation
+ * @returns the wire names in declaration order
  */
-function javaEnumConstants(fileName: string): string[] {
-	const source = readFileSync(join(ENUM_DIR, fileName), "utf8")
+function rustEnumWireNames(enumName: string): string[] {
+	const source = readFileSync(ENUMS_SOURCE, "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\/\/.*$/gm, "");
 
-	const bodyStart = source.indexOf("{", source.search(/\benum\s+\w+/));
-	if (bodyStart === -1) {
-		throw new Error(`No enum body found in ${fileName}`);
+	const declaration = source.match(new RegExp(`wire_enum!\\(\\s*${enumName}\\s*\\{([^}]*)\\}\\s*\\)`));
+	if (!declaration) {
+		throw new Error(`${enumName} is not declared by wire_enum! in enums.rs, or its declaration changed shape`);
 	}
 
-	const rest = source.slice(bodyStart + 1);
-
-	// The constant list ends at the first semicolon in enums that carry fields. The closing
-	// brace is only a valid terminator for plain enums, because a constant argument may
-	// itself contain braces — Linefeed declares `LF(new byte[]{0x0A})`, whose brace would
-	// otherwise truncate the list after its first entry.
-	const semicolon = rest.indexOf(";");
-	const brace = rest.indexOf("}");
-	let end = rest.length;
-	if (semicolon !== -1) {
-		end = semicolon;
-	} else if (brace !== -1) {
-		end = brace;
+	const names = [...declaration[1].matchAll(/\b[A-Za-z0-9_]+\s*=>\s*"([^"]+)"/g)].map((match) => match[1]);
+	if (names.length === 0) {
+		throw new Error(`${enumName} in enums.rs declares no variants this parser could read`);
 	}
-
-	return [...rest.slice(0, end).matchAll(/^\s*([A-Z][A-Z0-9_]*)\s*(?:\(|,|$)/gm)].map((match) => match[1]);
+	return names;
 }
 
-describe("java enum parity", () => {
+describe("rust enum parity", () => {
 	const cases: ReadonlyArray<[string, string, readonly string[]]> = [
-		["Align", "Align.java", Align.values],
-		["Codepage", "Codepage.java", Codepage.values],
-		["ConnectionStatus", "ConnectionStatus.java", ConnectionStatus.values],
-		["FlowControl", "FlowControl.java", FlowControl.values],
-		["Font", "Font.java", Font.values],
-		["JobStatus / JobState", "JobState.java", JobStatus.values],
-		["Linefeed", "Linefeed.java", Linefeed.values],
-		["Parity", "Parity.java", Parity.values],
-		["UnsupportedPolicy", "UnsupportedPolicy.java", UnsupportedPolicy.values],
+		["Align", "Align", Align.values],
+		["Codepage", "Codepage", Codepage.values],
+		["Connection", "Connection", Connection.values],
+		["ConnectionStatus", "ConnectionStatus", ConnectionStatus.values],
+		["FlowControl", "FlowControl", FlowControl.values],
+		["Font", "Font", Font.values],
+		["JobStatus / JobState", "JobState", JobStatus.values],
+		["Linefeed", "Linefeed", Linefeed.values],
+		["Parity", "Parity", Parity.values],
+		["UnsupportedPolicy", "UnsupportedPolicy", UnsupportedPolicy.values],
 	];
 
-	it.each(cases)("%s matches the Java enum exactly", (_label, fileName, values) => {
-		expect(javaEnumConstants(fileName)).toEqual([...values]);
+	it.each(cases)("%s matches the Rust enum exactly", (_label, enumName, values) => {
+		expect(rustEnumWireNames(enumName)).toEqual([...values]);
 	});
 
 	it("parses a known enum correctly, so an empty result cannot pass silently", () => {
 		// Without this, a parser that returned [] for everything would make every case above
 		// pass against an equally empty set.
-		expect(javaEnumConstants("Align.java")).toEqual(["LEFT", "CENTER", "RIGHT"]);
-		expect(javaEnumConstants("Codepage.java").length).toBe(13);
+		expect(rustEnumWireNames("Align")).toEqual(["LEFT", "CENTER", "RIGHT"]);
+		expect(rustEnumWireNames("Codepage").length).toBe(13);
+	});
+
+	it("fails loudly for an enum that is not declared", () => {
+		expect(() => rustEnumWireNames("NoSuchEnum")).toThrow(/not declared/);
 	});
 });
 
