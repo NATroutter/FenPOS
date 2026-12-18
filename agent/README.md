@@ -29,10 +29,6 @@ docker load -i fenpos-agent.tar
 
 ## Run
 
-**Coming from the 1.0.x Java agent, back up `data/` first.** The first start renames `agent.db`
-to `agent.db.migrated`, so the previous agent can no longer read it afterwards. [Backups and
-upgrades](../README.md#backups-and-upgrades) explains how to roll back.
-
 The agent runs as user 10001, so on a fresh host create the two directories and hand them to it:
 
 ```sh

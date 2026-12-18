@@ -383,14 +383,6 @@ secret signs every session out at once even though the account itself is unaffec
 password hash does not depend on it). The agent's `data/` holds only its identity. If you lose
 it, unpair and pair again with a fresh code.
 
-From 1.1.0 the agent is written in Rust, and on its first start it renames the 1.0.x Java agent's
-`data/agent.db` to `agent.db.migrated`. To roll back, pin the last Java image,
-`image: ghcr.io/natroutter/fenpos-agent:1.0.0`, rename `data/agent.db.migrated` back to
-`agent.db`, and delete `data/identity.json`. This works
-only if the agent was not unpaired while it ran the Rust image, because unpairing scrubs the old
-file. Upgrading again later migrates `agent.db` again, so the Rust agent picks up whatever identity
-the Java agent last held.
-
 Upgrades apply their own migrations at container start:
 
 ```sh
@@ -398,19 +390,8 @@ docker compose pull && docker compose up -d
 ```
 
 Images are tagged `latest`, the exact version, and `major.minor`, so you can pin as loosely
-or as tightly as you want.
-
-Upgrading from 1.0.x to 1.1.0 needs no configuration change, and the server and the agents can be
-upgraded in either order:
-
-- **A 1.1.0 server works with 1.0.x agents, and a 1.1.0 agent with a 1.0.x server.** An older
-  server sends no connection type, so a newer agent treats every printer as serial, which is all
-  that server can configure. An older agent cannot drive a USB printer, so a USB printer stays
-  unconnected until its agent is upgraded.
-- **The server's migration adds the connection type** to every printer at container start, and
-  every existing printer becomes **Serial**.
-- **Print queue poll (agents before 1.1.0)**, under **Settings → Connections**, only matters to
-  agents older than 1.1.0. A 1.1.0 agent starts a job as soon as it arrives.
+or as tightly as you want. What a release changes, and anything it needs from an upgrade, is in
+its [release notes](https://github.com/NATroutter/FenPOS/releases).
 
 Two print limits changed before 1.0.0. Both matter only to an install that was running from
 `master` before the first release, and neither needs anything done to it by hand:
