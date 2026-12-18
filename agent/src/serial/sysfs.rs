@@ -106,12 +106,14 @@ pub fn usb_printers(sys_root: &Path, dev_root: &Path) -> Vec<String> {
     names
 }
 
-/// Whether the port `name` is still attached: its node exists under `dev_root` and, when the sysfs
-/// class directory is there to ask, its entry exists under `sys_root` as well.
+/// Whether the port `name` is still attached: its node exists under `dev_root` and, when sysfs is
+/// there to ask, its entry exists under `sys_root` as well.
 ///
 /// The node alone is not enough. A node mapped into a container stays behind after the device is
-/// unplugged, while the kernel removes the sysfs entry at once. When sysfs is not mounted or not
-/// readable, the node is all there is to go on. A name of the wrong shape for its kind is absent,
+/// unplugged, while the kernel removes the sysfs entry at once. Whether sysfs is there is decided
+/// by `class/tty`, which always exists once sysfs is mounted. The usbmisc class cannot be the
+/// probe, because kernels before 6.6 create it on demand and remove it with the last printer. When
+/// sysfs is not mounted or not readable, the node is all there is to go on. A name of the wrong shape for its kind is absent,
 /// so a configured string can never steer the check at another path.
 pub fn node_present(sys_root: &Path, dev_root: &Path, name: &str, connection: Connection) -> bool {
     let (class, entry, node) = match connection {
@@ -128,7 +130,7 @@ pub fn node_present(sys_root: &Path, dev_root: &Path, name: &str, connection: Co
         return false;
     }
     let class_dir = sys_root.join("class").join(class);
-    !class_dir.is_dir() || class_dir.join(entry).exists()
+    !sys_root.join("class/tty").is_dir() || class_dir.join(entry).exists()
 }
 
 /// `lp` followed by one or more digits.

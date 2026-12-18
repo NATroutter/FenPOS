@@ -13,7 +13,7 @@ use fenpos_agent::serial::port::PrinterPort;
 use fenpos_agent::serial::system::{OpenError, PortProvider, port_matches};
 
 use support::fake_ports::{
-    FakePorts, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
+    FakePorts, ReleaseOnDrop, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
     usb_printer_port,
 };
 
@@ -563,6 +563,7 @@ fn a_handler_busy_writing_is_skipped() {
     let handler = handler(&ports, serial_settings("COM3"));
     handler.connect();
     ports.set_write_mode(WriteMode::Hold);
+    let _release = ReleaseOnDrop(Arc::clone(&ports));
     let writer = {
         let handler = Arc::clone(&handler);
         std::thread::spawn(move || handler.write(b"x"))

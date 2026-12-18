@@ -17,7 +17,7 @@ use fenpos_agent::serial::system::{OpenError, PortProvider};
 
 use fenpos_agent::serial::port::PrinterPort;
 use support::fake_ports::{
-    FakePorts, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
+    FakePorts, ReleaseOnDrop, WriteMode, eventually, recording_reporter, serial_settings, usb_port,
 };
 
 fn manager(ports: &Arc<FakePorts>) -> DeviceConnectionManager {
@@ -254,6 +254,7 @@ fn the_checker_skips_a_handler_that_is_writing() {
     let connections = fast_manager(&ports);
     connections.apply_devices(&[auto_device("kitchen", "COM3"), auto_device("bar", "COM4")]);
     ports.set_write_mode(WriteMode::Hold);
+    let _release = ReleaseOnDrop(Arc::clone(&ports));
     let printer = connections.port("kitchen").unwrap();
     let writer = std::thread::spawn(move || printer.write(b"x"));
     assert!(ports.await_writes_started(1, Duration::from_secs(5)));
@@ -289,6 +290,9 @@ fn the_checker_checks_only_connected_handlers_and_never_lists() {
     std::thread::sleep(TICK * 6);
 
     assert_eq!(ports.list_calls(), lists);
+    assert_eq!(ports.present_calls_for("COM9"), 0);
+    assert!(ports.present_calls_for("COM1") >= 4);
+    assert!(ports.present_calls_for("COM2") >= 4);
     let asked = ports.present_calls() - before;
     // Two connected handlers per tick, at least four ticks in six intervals. No ceiling, because a
     // loaded machine may run extra ticks but never fewer than this many.

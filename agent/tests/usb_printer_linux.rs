@@ -256,6 +256,19 @@ fn a_port_whose_sysfs_entry_is_gone_is_absent_even_if_its_node_remains() {
 }
 
 #[test]
+fn a_printer_is_absent_once_the_kernel_drops_the_usbmisc_class() {
+    // Kernels before 6.6 create the usbmisc class on demand and destroy it when the last device
+    // in it goes, so the class directory vanishes with the only printer. The tty class never goes.
+    let root = temp_root("noclass");
+    let sys = root.join("sys");
+    let dev = root.join("dev");
+    tty_entry(&sys, "ttyS0");
+    node(&dev, "lp0");
+
+    assert!(!node_present(&sys, &dev, "usb/lp0", Connection::UsbPrinter));
+}
+
+#[test]
 fn a_port_with_no_node_is_absent_even_if_its_sysfs_entry_remains() {
     let root = temp_root("nonode");
     let sys = root.join("sys");

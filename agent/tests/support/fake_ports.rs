@@ -4,6 +4,7 @@
 //! (absent port, busy port, unsupported setting, short write, lost device, a different adapter on
 //! the same name) on any machine, with no serial hardware attached.
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -31,6 +32,18 @@ pub enum WriteMode {
     Hold,
 }
 
+/// The longest a [`WriteMode::Hold`] write waits for [`FakePorts::release_writes`].
+const HOLD_CEILING: Duration = Duration::from_secs(10);
+
+/// Releases held writes when dropped, so a test that panics does not leave its writer blocked.
+pub struct ReleaseOnDrop(pub Arc<FakePorts>);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        self.0.release_writes();
+    }
+}
+
 struct State {
     ports: Vec<PortInfo>,
     open_failure: Option<OpenError>,
@@ -38,6 +51,7 @@ struct State {
     opened: Vec<String>,
     list_calls: usize,
     present_calls: usize,
+    present_by_name: HashMap<String, usize>,
     held: bool,
     mode: WriteMode,
     accepted: usize,
@@ -63,6 +77,7 @@ impl FakePorts {
                 opened: Vec::new(),
                 list_calls: 0,
                 present_calls: 0,
+                present_by_name: HashMap::new(),
                 held: true,
                 mode: WriteMode::Accept,
                 accepted: 0,
@@ -111,6 +126,11 @@ impl FakePorts {
 
     pub fn present_calls(&self) -> usize {
         self.lock().present_calls
+    }
+
+    /// How often `present` was asked about the port called `name`.
+    pub fn present_calls_for(&self, name: &str) -> usize {
+        self.lock().present_by_name.get(name).copied().unwrap_or(0)
     }
 
     /// Lets every write held by [`WriteMode::Hold`] finish, now and later.
@@ -176,6 +196,7 @@ impl PortProvider for FakePorts {
     fn present(&self, port: &PortInfo) -> bool {
         let mut state = self.lock();
         state.present_calls += 1;
+        *state.present_by_name.entry(port.name.clone()).or_insert(0) += 1;
         state.ports.iter().any(|listed| listed.name == port.name)
     }
 
@@ -220,8 +241,21 @@ impl RawPort for FakeRawPort {
             state = ports.lock();
         }
         if matches!(state.mode, WriteMode::Hold) {
+            // Bounded, so a test that forgot to release fails instead of hanging.
+            let deadline = Instant::now() + HOLD_CEILING;
             while state.held {
-                state = ports.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "held write timed out",
+                    ));
+                }
+                state = ports
+                    .changed
+                    .wait_timeout(state, deadline - now)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
         }
         let accepted = match state.mode {
