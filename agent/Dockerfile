@@ -5,7 +5,7 @@
 # here, so nothing is compiled under emulation, which is the slow path by a wide margin.
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.6.1 AS xx
 
-FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS build
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie AS build
 COPY --from=xx / /
 ARG TARGETPLATFORM BUILDPLATFORM
 RUN apt-get update && apt-get install -y --no-install-recommends clang lld \
@@ -19,10 +19,11 @@ COPY assets ./assets
 COPY tests ./tests
 
 # Tests run only when the target is the builder's own platform, because a cross-compiled test
-# binary cannot execute on the build machine.
+# binary cannot execute on the build machine. They build into the same target directory as the
+# image, so the build after them reuses what they compiled.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target,id=agent-${TARGETPLATFORM} \
-    if [ "$TARGETPLATFORM" = "$BUILDPLATFORM" ]; then cargo test --release --locked; fi \
+    if [ "$TARGETPLATFORM" = "$BUILDPLATFORM" ]; then xx-cargo test --release --locked; fi \
  && xx-cargo build --release --locked \
  && xx-verify "target/$(xx-cargo --print-target-triple)/release/fenpos-agent" \
  && cp "target/$(xx-cargo --print-target-triple)/release/fenpos-agent" /fenpos-agent

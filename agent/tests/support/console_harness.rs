@@ -75,6 +75,7 @@ impl ConsoleHarness {
             work_dir: dir.path().to_path_buf(),
             provider,
             env: Box::new(move |name| map.get(name).cloned()),
+            startup_errors: Vec::new(),
         };
         let agent = runtime
             .block_on(async {

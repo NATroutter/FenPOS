@@ -42,21 +42,28 @@ async fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let options = AgentOptions {
-        work_dir,
-        provider: Arc::new(SystemPorts::new()),
-        env: Box::new(|name| std::env::var(name).ok()),
-    };
 
     // Listen before anything starts. Startup can wait on the server while it pairs from the
     // environment, and in a container this process is PID 1, which ignores a signal it has no
     // handler for, so a stop sent then would otherwise go unheard. The handlers are also in place
     // before the console's first prompt, so nothing the line editor does around a prompt can
     // leave the process with only the default action, which ends it without a shutdown.
-    let mut signals = StopSignals::listen();
+    //
+    // Logging does not exist yet, so a handler that could not be installed is handed to the agent,
+    // which logs it once the log file is open.
+    let (mut signals, startup_errors) = StopSignals::listen();
+    let options = AgentOptions {
+        work_dir,
+        provider: Arc::new(SystemPorts::new()),
+        env: Box::new(|name| std::env::var(name).ok()),
+        startup_errors,
+    };
 
-    // No console runs yet, so any stop signal ends startup. Startup is cancelled where it stands:
-    // nothing is printing yet, and an interrupted pairing is tried again on the next start.
+    // No console runs yet, so any stop signal ends startup. Startup is cancelled where it stands,
+    // and nothing is printing yet. A pairing cut off before the server redeemed the code is tried
+    // again with the same code on the next start. One cut off after the server redeemed it has
+    // used up the single-use code without storing a credential, so the next start needs a fresh
+    // code.
     let started = tokio::select! {
         started = Agent::start(options) => started,
         true = signals.requested(|| false) => {
@@ -106,31 +113,45 @@ struct StopSignals {
 }
 
 impl StopSignals {
-    /// Installs the handlers now. A handler that cannot be installed is logged and left out.
+    /// Installs the handlers now. A handler that cannot be installed is left out and its failure
+    /// text is returned for the caller to log once logging is up.
     #[cfg(unix)]
-    fn listen() -> Self {
+    fn listen() -> (Self, Vec<String>) {
         use tokio::signal::unix::{SignalKind, signal};
 
-        Self {
-            terminate: installed(signal(SignalKind::terminate()), "SIGTERM"),
-            interrupt: installed(signal(SignalKind::interrupt()), "SIGINT"),
-        }
+        let mut failures = Vec::new();
+        let terminate = installed(signal(SignalKind::terminate()), "SIGTERM", &mut failures);
+        let interrupt = installed(signal(SignalKind::interrupt()), "SIGINT", &mut failures);
+        (
+            Self {
+                terminate,
+                interrupt,
+            },
+            failures,
+        )
     }
 
-    /// Installs the handlers now. A handler that cannot be installed is logged and left out.
+    /// Installs the handlers now. A handler that cannot be installed is left out and its failure
+    /// text is returned for the caller to log once logging is up.
     #[cfg(windows)]
-    fn listen() -> Self {
+    fn listen() -> (Self, Vec<String>) {
         use tokio::signal::windows;
 
-        Self {
-            terminate: installed(windows::ctrl_break(), "Ctrl-Break"),
-            interrupt: installed(windows::ctrl_c(), "Ctrl-C"),
-        }
+        let mut failures = Vec::new();
+        let terminate = installed(windows::ctrl_break(), "Ctrl-Break", &mut failures);
+        let interrupt = installed(windows::ctrl_c(), "Ctrl-C", &mut failures);
+        (
+            Self {
+                terminate,
+                interrupt,
+            },
+            failures,
+        )
     }
 
     #[cfg(not(any(unix, windows)))]
-    fn listen() -> Self {
-        Self {}
+    fn listen() -> (Self, Vec<String>) {
+        (Self {}, Vec::new())
     }
 
     /// Resolves to true once the agent should stop. Resolves to false if no handler was
@@ -159,11 +180,11 @@ impl StopSignals {
 }
 
 #[cfg(any(unix, windows))]
-fn installed<T>(listener: std::io::Result<T>, name: &str) -> Option<T> {
+fn installed<T>(listener: std::io::Result<T>, name: &str, failures: &mut Vec<String>) -> Option<T> {
     match listener {
         Ok(listener) => Some(listener),
         Err(e) => {
-            logging::error(&format!("Could not listen for {name}: {e}"));
+            failures.push(format!("Could not listen for {name}: {e}"));
             None
         }
     }

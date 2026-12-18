@@ -136,6 +136,7 @@ fn options(dir: &Path, ports: Arc<FakePorts>, pairs: &[(&str, &str)]) -> AgentOp
         work_dir: dir.to_path_buf(),
         provider,
         env: environment(pairs),
+        startup_errors: Vec::new(),
     }
 }
 

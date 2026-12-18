@@ -71,6 +71,8 @@ pub struct AgentOptions {
     pub provider: Arc<dyn PortProvider>,
     /// Pairing, the debug switch and the host name are read from here.
     pub env: Environment,
+    /// Failures found before logging could start. Each is logged as an error once it has.
+    pub startup_errors: Vec<String>,
 }
 
 /// Why the agent refused to start.
@@ -197,6 +199,7 @@ impl Agent {
             work_dir,
             provider,
             env,
+            startup_errors,
         } = options;
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let debug = diagnostics::debug_enabled(env(diagnostics::VARIABLE).as_deref());
@@ -211,6 +214,9 @@ impl Agent {
                 "Could not open the log directory {}, so this run logs to the console only: {e}",
                 logs.display()
             ));
+        }
+        for failure in &startup_errors {
+            logging::error(failure);
         }
 
         let store = match IdentityStore::open(&work_dir.join(DATA_DIR)) {

@@ -4,9 +4,8 @@
 //! A frame that parses when it should not is how a compromised or simply buggy server reaches
 //! the print path, so the rejections matter more here than the happy path does.
 //!
-//! The tests after the ported block pin the JSON semantics the codec shares with the agent it
-//! replaces: whole-number integers, duplicate keys, strict base64, timestamps and the exact text
-//! the writer produces.
+//! The later tests pin the JSON semantics the codec relies on: whole-number integers, duplicate
+//! keys, strict base64, timestamps and the exact text the writer produces.
 
 use fenpos_agent::enums::{
     Align, BarcodeSystem, Codepage, Connection, ConnectionStatus, CutMode, FlowControl, Font,
@@ -1661,7 +1660,7 @@ fn survives_deeply_nested_json_within_the_frame_cap() {
 }
 
 // -----------------------------------------------------------------
-// JSON semantics beyond the ported cases
+// JSON semantics
 // -----------------------------------------------------------------
 
 fn welcome_with_version(version: &str) -> String {
