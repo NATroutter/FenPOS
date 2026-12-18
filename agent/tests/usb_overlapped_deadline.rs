@@ -41,6 +41,10 @@ impl OverlappedWrite for Script {
             self.finish_now.take().expect("unscripted finish")
         }
     }
+
+    fn abandon(&mut self) {
+        self.calls.push("abandon".to_string());
+    }
 }
 
 const TIMEOUT: Duration = Duration::from_millis(250);
@@ -147,6 +151,38 @@ fn a_failed_wait_still_cancels_and_drains_the_write_before_returning() {
     assert_eq!(
         device.calls,
         ["start 10", "wait 250", "cancel", "finish true"]
+    );
+}
+
+#[test]
+fn a_write_that_cannot_be_drained_is_abandoned_rather_than_freed() {
+    // The system may still be reading the buffer and writing the OVERLAPPED, so both must outlive
+    // the call.
+    let mut device = Script {
+        wait: Some(Err(io::Error::from(io::ErrorKind::PermissionDenied))),
+        finish_after_cancel: Some(Err(io::Error::from(io::ErrorKind::InvalidInput))),
+        ..Script::default()
+    };
+    let error = write_with_deadline(&mut device, &[0; 10], TIMEOUT).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        device.calls,
+        ["start 10", "wait 250", "cancel", "finish true", "abandon"]
+    );
+}
+
+#[test]
+fn a_cancelled_write_that_cannot_be_collected_is_abandoned() {
+    let mut device = Script {
+        wait: Some(Ok(false)),
+        finish_after_cancel: Some(Err(io::Error::from(io::ErrorKind::InvalidInput))),
+        ..Script::default()
+    };
+    let error = write_with_deadline(&mut device, &[0; 10], TIMEOUT).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(
+        device.calls,
+        ["start 10", "wait 250", "cancel", "finish true", "abandon"]
     );
 }
 

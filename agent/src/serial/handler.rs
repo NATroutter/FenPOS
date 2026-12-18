@@ -1,5 +1,5 @@
-//! Owns the serial port for one printer: opening it, writing to it, and reopening it when the
-//! device disappears.
+//! Owns the port for one printer, a serial port or a USB printer: opening it, writing to it, and
+//! reopening it when the device disappears.
 //!
 //! A receipt printer is write-only for the agent's purposes, so there is no read loop. Nothing
 //! the printer sends back is interpreted.
@@ -7,8 +7,10 @@
 //! Threading: [`PrinterPort::write`] is called by the device's single queue worker, while
 //! [`SerialHandler::connect`] and [`SerialHandler::disconnect`] can arrive from the console or the
 //! link at any moment. All three take the same lock, so the port cannot be closed midway through
-//! a write, which would leave the printer holding half an ESC/POS command. The status sits behind
-//! its own small lock so status queries never wait behind a slow write.
+//! a write, which would leave the printer holding half an ESC/POS command. The presence checker
+//! takes that lock too, through [`SerialHandler::check_presence`], but only with `try_lock`, so it
+//! skips a port that is busy rather than waiting. The status sits behind its own small lock so
+//! status queries never wait behind a slow write.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak};
@@ -144,7 +146,7 @@ struct ReconnectLoop {
     thread: JoinHandle<()>,
 }
 
-/// One printer's serial port.
+/// One printer's port, serial or USB.
 pub struct SerialHandler {
     me: Weak<SerialHandler>,
     device: String,
@@ -474,6 +476,10 @@ impl SerialHandler {
     /// Asks the provider whether an open, idle port is still attached, and runs the lost-device
     /// path when it is not.
     ///
+    /// The cheap check can read a narrower source than the listing does, as on Windows, where a
+    /// COM port can be listed without being registered as a serial device. So a negative answer is
+    /// confirmed against one listing before the port counts as gone. A positive answer never lists.
+    ///
     /// Never waits for the port lock. A write holds it for as long as the printer takes to drain,
     /// and a write that loses the device reports that itself, so there is nothing to add by
     /// queueing behind it. A connect holds it too, and is just as able to find a missing port.
@@ -491,7 +497,13 @@ impl SerialHandler {
         else {
             return Presence::NotConnected;
         };
-        if self.provider.present(&listed) {
+        if self.provider.present(&listed)
+            || self
+                .provider
+                .list()
+                .iter()
+                .any(|port| port_matches(&self.settings.port, &port.name))
+        {
             return Presence::Present;
         }
         self.handle_lost_device(

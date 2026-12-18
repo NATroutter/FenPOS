@@ -532,6 +532,38 @@ fn a_connected_port_that_vanished_is_lost_and_reconnects() {
 }
 
 #[test]
+fn a_port_the_check_misses_but_the_listing_still_holds_stays_connected() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let mut settings = serial_settings("COM3");
+    settings.auto_reconnect = true;
+    let handler = handler(&ports, settings);
+    handler.connect();
+    let opens = ports.open_count();
+    ports.report_absent(true);
+
+    assert_eq!(handler.check_presence(), Presence::Present);
+
+    assert_eq!(handler.status(), ConnectionStatus::Connected);
+    assert!(!handler.is_reconnecting());
+    assert_eq!(ports.open_count(), opens);
+    handler.write(b"x").unwrap();
+    handler.shutdown();
+}
+
+#[test]
+fn the_handler_writes_in_the_chunks_its_port_asks_for() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    ports.set_chunk_bytes(Some(3));
+    let handler = handler(&ports, serial_settings("COM3"));
+    handler.connect();
+
+    handler.write(b"0123456789").unwrap();
+
+    assert_eq!(ports.write_sizes(), vec![3, 3, 3, 1]);
+    assert_eq!(ports.written(), b"0123456789".to_vec());
+}
+
+#[test]
 fn a_lost_port_without_auto_reconnect_does_not_retry() {
     let ports = FakePorts::new(vec![usb_port("COM3", None)]);
     let handler = handler(&ports, serial_settings("COM3"));

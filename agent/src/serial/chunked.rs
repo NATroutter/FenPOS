@@ -8,9 +8,9 @@ use std::io;
 use crate::device::settings::SerialSettings;
 use crate::enums::Parity;
 
-/// The size of one piece when nothing better is known. On Linux the write timeout measures inactivity, so the size does not
-/// limit how slow a link can be. On Windows the port's timeout covers one piece as a whole, and
-/// at 9600 baud this many bytes take about 4.3 seconds to send.
+/// The size of one piece when nothing better is known. On Linux the write timeout measures
+/// inactivity, so the size does not limit how slow a link can be. On Windows the port's timeout
+/// covers one piece as a whole, and at 9600 baud this many bytes take about 4.3 seconds to send.
 pub const CHUNK_BYTES: usize = 4096;
 
 const MIN_CHUNK_BYTES: usize = 64;

@@ -301,6 +301,7 @@ impl RawPort for OverlappedPort {
                 // SAFETY: OVERLAPPED is a plain C struct for which all zero bytes is a valid value.
                 unsafe { std::mem::zeroed::<OVERLAPPED>() },
             ),
+            data: Box::default(),
             position: self.position,
         };
         let written = write_with_deadline(&mut op, buf, self.timeout)?;
@@ -309,13 +310,16 @@ impl RawPort for OverlappedPort {
     }
 }
 
-/// One overlapped write in flight. The `OVERLAPPED` is boxed so its address stays put while the
-/// system holds it, and `write_with_deadline` never returns before the write has ended, so the
-/// caller's buffer stays valid for as long as the system may read it.
+/// One overlapped write in flight. The data is copied into `data` and the `OVERLAPPED` is boxed,
+/// so both stay put while the system holds them and can be leaked if the write is abandoned.
+///
+/// Only [`write_with_deadline`] drives a `Pending`. It never returns before the write has ended
+/// unless it abandons it, so neither allocation is freed while the system may still use it.
 struct Pending {
     file: HANDLE,
     event: HANDLE,
     overlapped: Box<OVERLAPPED>,
+    data: Box<[u8]>,
     position: u64,
 }
 
@@ -324,16 +328,19 @@ impl OverlappedWrite for Pending {
         self.overlapped.Anonymous.Anonymous.Offset = self.position as u32;
         self.overlapped.Anonymous.Anonymous.OffsetHigh = (self.position >> 32) as u32;
         self.overlapped.hEvent = self.event;
+        let length = buf.len().min(u32::MAX as usize);
+        self.data = buf[..length].into();
         // SAFETY: `event` is a live event handle.
         unsafe { ResetEvent(self.event) };
-        let length = buf.len().min(u32::MAX as usize) as u32;
-        // SAFETY: `file` is an open handle for overlapped I/O, `buf` holds `length` readable bytes
-        // that stay valid until the write ends, and the boxed OVERLAPPED outlives the write.
+        // SAFETY: `file` is an open handle for overlapped I/O and `data` holds `length` readable
+        // bytes. This relies on `Pending` being driven only through `write_with_deadline`, which
+        // collects the write before it returns or abandons it, so `data` and the boxed OVERLAPPED
+        // are neither freed nor moved while the system may still use them.
         let started = unsafe {
             WriteFile(
                 self.file,
-                buf.as_ptr(),
-                length,
+                self.data.as_ptr(),
+                length as u32,
                 null_mut(),
                 &mut *self.overlapped,
             )
@@ -384,6 +391,13 @@ impl OverlappedWrite for Pending {
             });
         }
         Err(io::Error::from_raw_os_error(error as i32))
+    }
+
+    fn abandon(&mut self) {
+        // SAFETY: OVERLAPPED is a plain C struct for which all zero bytes is a valid value.
+        let fresh = Box::new(unsafe { std::mem::zeroed::<OVERLAPPED>() });
+        Box::leak(std::mem::replace(&mut self.overlapped, fresh));
+        Box::leak(std::mem::take(&mut self.data));
     }
 }
 

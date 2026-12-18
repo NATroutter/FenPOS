@@ -29,7 +29,8 @@ pub trait OutputQueue {
     /// that it will. A port that has hung up is an error.
     fn wait_writable(&mut self, timeout: Duration) -> io::Result<()>;
 
-    /// Bytes accepted but not yet sent.
+    /// Bytes accepted but not yet sent. A port with no output queue to count, such as a USB
+    /// printer node on Linux, returns 1 while a transfer is in flight and 0 once it is done.
     fn queued(&mut self) -> io::Result<usize>;
 
     /// Drops every byte accepted but not yet sent.

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use fenpos_agent::device::settings::SerialSettings;
 use fenpos_agent::enums::{Connection, FlowControl, LogLevel, Parity};
 use fenpos_agent::logging::Reporter;
+use fenpos_agent::serial::chunked::CHUNK_BYTES;
 use fenpos_agent::serial::system::{OpenError, PortInfo, PortProvider, RawPort};
 
 /// How the next writes to an opened port behave.
@@ -52,6 +53,12 @@ struct State {
     list_calls: usize,
     present_calls: usize,
     present_by_name: HashMap<String, usize>,
+    /// `present` answers no for every port while this is set, whatever the list holds.
+    report_absent: bool,
+    /// The chunk size opened ports report, or `None` for the trait's default.
+    chunk_bytes: Option<usize>,
+    /// The length of every buffer handed to a write, in order.
+    write_sizes: Vec<usize>,
     held: bool,
     mode: WriteMode,
     accepted: usize,
@@ -78,6 +85,9 @@ impl FakePorts {
                 list_calls: 0,
                 present_calls: 0,
                 present_by_name: HashMap::new(),
+                report_absent: false,
+                chunk_bytes: None,
+                write_sizes: Vec::new(),
                 held: true,
                 mode: WriteMode::Accept,
                 accepted: 0,
@@ -102,6 +112,22 @@ impl FakePorts {
     /// setting is reported. `None` opens them without one again.
     pub fn warn_on_open(&self, warning: Option<String>) {
         self.lock().open_warning = warning;
+    }
+
+    /// Makes `present` answer no for every port while the list still holds it, the way a
+    /// presence check that reads a different source than the listing can disagree with it.
+    pub fn report_absent(&self, absent: bool) {
+        self.lock().report_absent = absent;
+    }
+
+    /// Makes every later port report `bytes` as its chunk size. `None` keeps the default.
+    pub fn set_chunk_bytes(&self, bytes: Option<usize>) {
+        self.lock().chunk_bytes = bytes;
+    }
+
+    /// The length of every buffer handed to a write on a port this provider opened.
+    pub fn write_sizes(&self) -> Vec<usize> {
+        self.lock().write_sizes.clone()
     }
 
     pub fn set_write_mode(&self, mode: WriteMode) {
@@ -197,7 +223,7 @@ impl PortProvider for FakePorts {
         let mut state = self.lock();
         state.present_calls += 1;
         *state.present_by_name.entry(port.name.clone()).or_insert(0) += 1;
-        state.ports.iter().any(|listed| listed.name == port.name)
+        !state.report_absent && state.ports.iter().any(|listed| listed.name == port.name)
     }
 
     fn open(
@@ -213,6 +239,7 @@ impl PortProvider for FakePorts {
         Ok(Box::new(FakeRawPort {
             ports: self.me.clone(),
             warning: state.open_warning.clone(),
+            chunk_bytes: state.chunk_bytes,
         }))
     }
 }
@@ -220,11 +247,16 @@ impl PortProvider for FakePorts {
 struct FakeRawPort {
     ports: Weak<FakePorts>,
     warning: Option<String>,
+    chunk_bytes: Option<usize>,
 }
 
 impl RawPort for FakeRawPort {
     fn take_warning(&mut self) -> Option<String> {
         self.warning.take()
+    }
+
+    fn chunk_bytes(&self) -> usize {
+        self.chunk_bytes.unwrap_or(CHUNK_BYTES)
     }
 
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -233,6 +265,7 @@ impl RawPort for FakeRawPort {
         };
         let mut state = ports.lock();
         state.writes_started += 1;
+        state.write_sizes.push(buf.len());
         ports.changed.notify_all();
         if let WriteMode::Stall(delay) = state.mode {
             // Released while waiting, so the test can still read the provider.

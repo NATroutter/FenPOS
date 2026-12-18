@@ -143,7 +143,8 @@ pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
-/// A nonblocking tty descriptor as an [`OutputQueue`].
+/// A nonblocking descriptor as an [`OutputQueue`]: a serial tty, or a printer-class device node
+/// (see [`FdQueue::without_queue`]).
 pub struct FdQueue<'fd> {
     fd: BorrowedFd<'fd>,
     /// Whether the descriptor has a kernel output queue to ask about and flush. A tty does, a
@@ -190,25 +191,20 @@ impl OutputQueue for FdQueue<'_> {
             Ok(_) | Err(Errno::EINTR) => {}
             Err(e) => return Err(io::Error::from(e)),
         }
-        let hung_up = PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL;
-        if fds[0]
-            .revents()
-            .is_some_and(|events| events.intersects(hung_up))
-        {
-            return Err(io::Error::from_raw_os_error(Errno::EIO as i32));
-        }
-        Ok(())
+        hang_up(fds[0].revents())
     }
 
     fn queued(&mut self) -> io::Result<usize> {
         if !self.has_queue {
-            // One stands for the transfer in flight. Its size is not known.
+            // One stands for the transfer in flight. Its size is not known. A hang-up is read
+            // first, because a printer-class driver also reports a transfer the disconnect
+            // killed as writable.
             let mut fds = [PollFd::new(self.fd, PollFlags::POLLOUT)];
             return match poll(&mut fds, PollTimeout::ZERO) {
                 Ok(_) => {
-                    let writable = fds[0]
-                        .revents()
-                        .is_some_and(|events| events.contains(PollFlags::POLLOUT));
+                    let events = fds[0].revents();
+                    hang_up(events)?;
+                    let writable = events.is_some_and(|events| events.contains(PollFlags::POLLOUT));
                     Ok(usize::from(!writable))
                 }
                 Err(Errno::EINTR) => Ok(1),
@@ -231,6 +227,16 @@ impl OutputQueue for FdQueue<'_> {
         }
         tcflush(self.fd, FlushArg::TCOFLUSH).map_err(io::Error::from)
     }
+}
+
+/// Fails with EIO when `events` say the descriptor hung up or broke, which means the device behind
+/// it is gone.
+fn hang_up(events: Option<PollFlags>) -> io::Result<()> {
+    let broken = PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL;
+    if events.is_some_and(|events| events.intersects(broken)) {
+        return Err(io::Error::from_raw_os_error(Errno::EIO as i32));
+    }
+    Ok(())
 }
 
 /// Linux can set up every panel setting, so nothing is refused before opening.

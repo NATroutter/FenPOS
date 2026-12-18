@@ -7,6 +7,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use fenpos_agent::device::settings::{Device, LimitSettings, PrintSettings};
@@ -278,7 +279,31 @@ fn the_checker_skips_a_handler_that_is_writing() {
 }
 
 #[test]
-fn the_checker_checks_only_connected_handlers_and_never_lists() {
+fn an_idle_unplug_reports_the_change_once() {
+    let ports = FakePorts::new(vec![usb_port("COM3", None)]);
+    let connections = fast_manager(&ports);
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&changes);
+    connections.on_change(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    connections.apply_devices(&[auto_device("kitchen", "COM3")]);
+    std::thread::sleep(TICK * 3);
+    assert_eq!(changes.load(Ordering::SeqCst), 0);
+
+    ports.set_ports(vec![]);
+
+    assert!(eventually(Duration::from_secs(2), || changes
+        .load(Ordering::SeqCst)
+        > 0));
+    std::thread::sleep(TICK * 6);
+    assert_eq!(changes.load(Ordering::SeqCst), 1);
+    assert_eq!(connections.status("kitchen"), ConnectionStatus::NoDevice);
+    connections.shutdown();
+}
+
+#[test]
+fn the_checker_checks_only_connected_handlers_and_lists_nothing_while_they_are_present() {
     let ports = FakePorts::new(vec![usb_port("COM1", None), usb_port("COM2", None)]);
     let connections = fast_manager(&ports);
     let mut idle = device("bar", "COM9");

@@ -5,7 +5,7 @@
 //! A write counts only once the system reports it finished, which for a USB printer means the
 //! device took the transfer. One that is still going at the deadline is cancelled, and the cancel
 //! is always followed by a blocking collect, because until then the system may still be reading
-//! the buffer.
+//! the buffer. When even that collect fails, the write is abandoned and its memory never freed.
 
 use std::io;
 use std::time::Duration;
@@ -33,6 +33,11 @@ pub trait OverlappedWrite {
     /// Collects the outcome. With `block`, waits until the write has really ended, which after a
     /// cancel is prompt.
     fn finish(&mut self, block: bool) -> io::Result<Finished>;
+
+    /// Gives up on a write that may still be running because nothing could wait for it to end.
+    /// Everything the system may still touch, the data and the `OVERLAPPED`, must stay allocated
+    /// for good.
+    fn abandon(&mut self);
 }
 
 /// Writes `buf` through `op`, giving the write `timeout` to finish.
@@ -56,14 +61,21 @@ pub fn write_with_deadline(
         },
         Ok(false) => {
             op.cancel();
-            match op.finish(true)? {
-                Finished::Bytes(count) if count > 0 => Ok(count),
-                Finished::Bytes(_) | Finished::Aborted => Err(timed_out()),
+            match op.finish(true) {
+                Ok(Finished::Bytes(count)) if count > 0 => Ok(count),
+                Ok(Finished::Bytes(_) | Finished::Aborted) => Err(timed_out()),
+                Err(error) => {
+                    op.abandon();
+                    Err(error)
+                }
             }
         }
         Err(error) => {
             op.cancel();
-            let _ = op.finish(true);
+            // A collect that fails too leaves no way to know the write has ended.
+            if op.finish(true).is_err() {
+                op.abandon();
+            }
             Err(error)
         }
     }

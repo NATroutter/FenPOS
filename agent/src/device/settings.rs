@@ -35,7 +35,9 @@ impl std::error::Error for InvalidSettings {}
 /// changed nothing it depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialSettings {
-    /// OS port name, such as `COM3` or `/dev/ttyUSB0`.
+    /// The port name in the form a scan reports it (see
+    /// [`PortInfo::name`](crate::serial::system::PortInfo::name)), such as `COM3` or `ttyUSB0`.
+    /// A USB printer is `usb/lp0` on Linux and `USB-VVVV-PPPP-<serial>` on Windows.
     pub port: String,
     /// How the port is attached, which decides how it is opened. It must match the kind of the
     /// listed port, or the device is refused.

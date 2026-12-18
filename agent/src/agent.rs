@@ -351,6 +351,15 @@ impl Agent {
                 link.stop("protocol version mismatch");
             }
         }));
+
+        // An idle printer that is unplugged changes state on the presence checker's thread,
+        // which nothing else watches, so it reports the change itself.
+        let dispatcher = Arc::downgrade(&self.dispatcher);
+        self.connections.on_change(Arc::new(move || {
+            if let Some(dispatcher) = dispatcher.upgrade() {
+                dispatcher.report_status();
+            }
+        }));
     }
 
     /// Adopts a device set, the job settings and the agent's own timing settings the server
@@ -577,7 +586,7 @@ impl Agent {
         &self.printing
     }
 
-    /// The serial handlers for the current device set.
+    /// The printer handlers for the current device set.
     pub fn connections(&self) -> &Arc<DeviceConnectionManager> {
         &self.connections
     }

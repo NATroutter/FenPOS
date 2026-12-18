@@ -5,18 +5,26 @@
 //! agent asks each connected handler whether its port still exists, so an unplug is seen and the
 //! reconnect started before that job arrives.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::logging;
-use crate::serial::handler::SerialHandler;
+use crate::serial::handler::{Presence, SerialHandler};
 
 /// How often every connected port is checked.
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The handlers the checker walks. The manager owns the list and the checker only reads it.
 pub type SharedHandlers = Arc<Mutex<Vec<(String, Arc<SerialHandler>)>>>;
+
+/// Called after a tick that found a port gone, so the change is reported at once.
+pub type OnChange = Arc<dyn Fn() + Send + Sync>;
+
+/// Where the manager keeps its [`OnChange`]. Set after the checker starts, because what it
+/// reports to is built later than the manager.
+pub type SharedOnChange = Arc<Mutex<Option<OnChange>>>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -57,8 +65,16 @@ pub struct PresenceChecker {
 
 impl PresenceChecker {
     /// Starts the thread. Each tick copies the handler list and releases its lock before checking
-    /// anything, so a slow check never holds up a config sync.
-    pub fn start(handlers: SharedHandlers, interval: Duration) -> PresenceChecker {
+    /// anything, so a slow check never holds up a config sync. A tick in which any port was lost
+    /// ends with one call to the hook in `on_change`, if one is set by then.
+    ///
+    /// A tick that panics is logged and the next tick runs as usual, so one bad check cannot end
+    /// unplug detection for every printer.
+    pub fn start(
+        handlers: SharedHandlers,
+        on_change: SharedOnChange,
+        interval: Duration,
+    ) -> PresenceChecker {
         let stop = Arc::new(Stop {
             stopped: Mutex::new(false),
             wake: Condvar::new(),
@@ -68,12 +84,11 @@ impl PresenceChecker {
             .name("fenpos-agent-presence".to_string())
             .spawn(move || {
                 while !signal.wait(interval) {
-                    let snapshot: Vec<Arc<SerialHandler>> = lock(&handlers)
-                        .iter()
-                        .map(|(_, handler)| Arc::clone(handler))
-                        .collect();
-                    for handler in snapshot {
-                        handler.check_presence();
+                    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+                        tick(&handlers, &on_change);
+                    }));
+                    if outcome.is_err() {
+                        logging::error("The port presence check failed and will run again");
                     }
                 }
             });
@@ -94,6 +109,26 @@ impl PresenceChecker {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// Checks every handler once, then calls the hook if any port was lost.
+fn tick(handlers: &SharedHandlers, on_change: &SharedOnChange) {
+    let snapshot: Vec<Arc<SerialHandler>> = lock(handlers)
+        .iter()
+        .map(|(_, handler)| Arc::clone(handler))
+        .collect();
+    let mut lost = false;
+    for handler in snapshot {
+        lost |= handler.check_presence() == Presence::Lost;
+    }
+    if !lost {
+        return;
+    }
+    // Cloned out first, so the hook runs without the lock held.
+    let hook = lock(on_change).clone();
+    if let Some(hook) = hook {
+        hook();
     }
 }
 

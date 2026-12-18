@@ -119,11 +119,9 @@ pub fn usb_printers(sys_root: &Path, dev_root: &Path) -> Vec<String> {
 /// there to ask, its entry exists under `sys_root` as well.
 ///
 /// The node alone is not enough. A node mapped into a container stays behind after the device is
-/// unplugged, while the kernel removes the sysfs entry at once. Whether sysfs is there is decided
-/// by `class/tty`, which always exists once sysfs is mounted. The usbmisc class cannot be the
-/// probe, because kernels before 6.6 create it on demand and remove it with the last printer. When
-/// sysfs is not mounted or not readable, the node is all there is to go on. A name of the wrong shape for its kind is absent,
-/// so a configured string can never steer the check at another path.
+/// unplugged, while the kernel removes the sysfs entry at once. When sysfs is not mounted or not
+/// readable, the node is all there is to go on (see [`entry_present`]). A name of the wrong shape
+/// for its kind is absent, so a configured string can never steer the check at another path.
 pub fn node_present(sys_root: &Path, dev_root: &Path, name: &str, connection: Connection) -> bool {
     let (class, entry, node) = match connection {
         Connection::Serial if is_plain_name(name) => ("tty", name, dev_root.join(name)),
@@ -135,11 +133,22 @@ pub fn node_present(sys_root: &Path, dev_root: &Path, name: &str, connection: Co
         },
         Connection::Serial => return false,
     };
-    if !node.exists() {
-        return false;
-    }
-    let class_dir = sys_root.join("class").join(class);
-    !sys_root.join("class/tty").is_dir() || class_dir.join(entry).exists()
+    node.exists() && entry_present(sys_root, class, entry)
+}
+
+/// Whether the USB printer `short_name` (`lp0`) still has its entry under `sys_root`. `true` when
+/// sysfs is not there to ask, and `false` for a name that is not a printer's.
+pub fn usb_printer_attached(sys_root: &Path, short_name: &str) -> bool {
+    is_printer_name(short_name) && entry_present(sys_root, "usbmisc", short_name)
+}
+
+/// Whether `class/<class>/<entry>` exists under `sys_root`, or sysfs is not there to ask.
+///
+/// Whether sysfs is there is decided by `class/tty`, which always exists once sysfs is mounted.
+/// The usbmisc class cannot be the probe, because kernels before 6.6 create it on demand and
+/// remove it with the last printer.
+fn entry_present(sys_root: &Path, class: &str, entry: &str) -> bool {
+    !sys_root.join("class/tty").is_dir() || sys_root.join("class").join(class).join(entry).exists()
 }
 
 /// `lp` followed by one or more digits.

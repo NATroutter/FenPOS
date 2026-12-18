@@ -42,7 +42,7 @@ pub trait RawPort {
         None
     }
 
-    /// The most bytes to hand to [RawPort::write] at once. A port whose timeout bounds one
+    /// The most bytes to hand to [`RawPort::write`] at once. A port whose timeout bounds one
     /// write as a whole sizes this so a healthy write finishes inside it.
     fn chunk_bytes(&self) -> usize {
         CHUNK_BYTES
@@ -253,6 +253,7 @@ fn open_usb_printer(
 ) -> Result<Box<dyn RawPort + Send>, OpenError> {
     super::usb_linux::open_lp(
         std::path::Path::new(&os_path(&info.name)),
+        std::path::Path::new("/sys"),
         settings.write_timeout(),
     )
 }
@@ -550,7 +551,6 @@ mod platform {
     use super::ApplyError;
     use crate::device::settings::SerialSettings;
     use crate::enums::{FlowControl, Parity};
-    use crate::serial::chunked::CHUNK_BYTES;
 
     pub fn check(settings: &SerialSettings) -> Result<(), String> {
         if matches!(settings.parity, Parity::Mark | Parity::Space)

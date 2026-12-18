@@ -12,15 +12,19 @@ use crate::enums::{ConnectionStatus, LogLevel};
 use crate::logging::{self, Reporter};
 use crate::serial::handler::SerialHandler;
 use crate::serial::port::PrinterPort;
-use crate::serial::presence::{PRESENCE_INTERVAL, PresenceChecker, SharedHandlers};
+use crate::serial::presence::{
+    OnChange, PRESENCE_INTERVAL, PresenceChecker, SharedHandlers, SharedOnChange,
+};
 use crate::serial::system::{PortProvider, notice};
 
-/// The serial handlers for the current device set.
+/// The printer handlers for the current device set, serial and USB.
 pub struct DeviceConnectionManager {
     provider: Arc<dyn PortProvider>,
     reporter: Reporter,
     /// In the order devices first appeared, which is the order the console lists them in.
     handlers: SharedHandlers,
+    /// Called when the idle check finds a port gone. Shared with the checker.
+    on_change: SharedOnChange,
     /// The one thread that watches every connected port for an unplug.
     checker: Mutex<PresenceChecker>,
 }
@@ -39,13 +43,25 @@ impl DeviceConnectionManager {
         interval: Duration,
     ) -> DeviceConnectionManager {
         let handlers: SharedHandlers = Arc::new(Mutex::new(Vec::new()));
-        let checker = PresenceChecker::start(Arc::clone(&handlers), interval);
+        let on_change: SharedOnChange = Arc::new(Mutex::new(None));
+        let checker =
+            PresenceChecker::start(Arc::clone(&handlers), Arc::clone(&on_change), interval);
         DeviceConnectionManager {
             provider,
             reporter,
             handlers,
+            on_change,
             checker: Mutex::new(checker),
         }
+    }
+
+    /// Sets what is called after an idle check finds a port gone, once per check however many
+    /// ports it lost. Replaces any earlier hook.
+    pub fn on_change(&self, hook: OnChange) {
+        *self
+            .on_change
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     fn handlers(&self) -> MutexGuard<'_, Vec<(String, Arc<SerialHandler>)>> {
@@ -157,6 +173,6 @@ impl DeviceConnectionManager {
             handler.shutdown();
         }
         handlers.clear();
-        logging::info("All serial ports closed");
+        logging::info("All printer ports closed");
     }
 }

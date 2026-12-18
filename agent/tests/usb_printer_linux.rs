@@ -102,12 +102,21 @@ fn reads_a_usblp_printers_identity_from_its_usb_device() {
     );
 }
 
+/// A sysfs tree that holds the printer `lp0`, the way a mounted `/sys` does while it is plugged in.
+fn attached_sys(root: &Path) -> PathBuf {
+    let sys = root.join("sys");
+    fs::create_dir_all(sys.join("class/tty/ttyS0")).unwrap();
+    class_entry(&sys, "lp0");
+    sys
+}
+
 #[test]
 fn a_write_to_a_usb_printer_lands_every_byte() {
     let root = temp_root("write");
+    let sys = attached_sys(&root);
     let node = root.join("lp0");
     fs::write(&node, b"").unwrap();
-    let mut port = open_lp(&node, Duration::from_secs(1)).unwrap();
+    let mut port = open_lp(&node, &sys, Duration::from_secs(1)).unwrap();
 
     let payload: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
     let mut sent = 0;
@@ -129,7 +138,8 @@ fn a_usb_printer_that_stops_taking_data_times_out() {
     mkfifo(&fifo, Mode::from_bits_truncate(0o600)).unwrap();
     // A reader that never reads, so the pipe fills and every further write would block.
     let _reader = open(&fifo, OFlag::O_RDONLY | OFlag::O_NONBLOCK, Mode::empty()).unwrap();
-    let mut port = open_lp(&fifo, Duration::from_millis(200)).unwrap();
+    let sys = attached_sys(&root);
+    let mut port = open_lp(&fifo, &sys, Duration::from_millis(200)).unwrap();
 
     let started = Instant::now();
     let accepted = port.write(&vec![0u8; 1 << 20]).unwrap();
@@ -178,6 +188,66 @@ fn a_chunk_the_device_has_taken_but_not_finished_is_not_yet_written() {
     assert_eq!(sent, 1);
     assert!(started.elapsed() >= Duration::from_millis(250));
     drainer.join().unwrap();
+}
+
+/// A printer-class driver reports a transfer the disconnect killed as complete, so the
+/// descriptor reads writable. The hang-up beside it is what tells the two apart.
+#[test]
+fn a_writable_descriptor_that_has_hung_up_is_an_error() {
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    ours.shutdown(Shutdown::Both).unwrap();
+    let mut fds = [nix::poll::PollFd::new(
+        ours.as_fd(),
+        nix::poll::PollFlags::POLLOUT,
+    )];
+    nix::poll::poll(&mut fds, nix::poll::PollTimeout::ZERO).unwrap();
+    let events = fds[0].revents().unwrap();
+    assert!(events.contains(nix::poll::PollFlags::POLLOUT | nix::poll::PollFlags::POLLHUP));
+
+    let mut queue = FdQueue::without_queue(ours.as_fd());
+
+    assert!(queue.queued().is_err());
+}
+
+#[test]
+fn a_full_write_to_a_printer_whose_sysfs_entry_vanished_fails() {
+    let root = temp_root("vanished");
+    let sys = attached_sys(&root);
+    let node = root.join("lp0");
+    fs::write(&node, b"").unwrap();
+    let mut port = open_lp(&node, &sys, Duration::from_secs(1)).unwrap();
+    assert_eq!(port.write(b"ok").unwrap(), 2);
+
+    fs::remove_dir_all(sys.join("class/usbmisc/lp0")).unwrap();
+    let error = port.write(b"lost").unwrap_err();
+
+    assert_eq!(error.raw_os_error(), Some(nix::libc::ENODEV));
+}
+
+#[test]
+fn a_full_write_after_the_usbmisc_class_went_with_the_last_printer_fails() {
+    let root = temp_root("noclass-write");
+    let sys = attached_sys(&root);
+    let node = root.join("lp0");
+    fs::write(&node, b"").unwrap();
+    let mut port = open_lp(&node, &sys, Duration::from_secs(1)).unwrap();
+
+    fs::remove_dir_all(sys.join("class/usbmisc")).unwrap();
+
+    assert!(port.write(b"lost").is_err());
+}
+
+#[test]
+fn without_sysfs_a_full_write_succeeds() {
+    let root = temp_root("nosys-write");
+    let node = root.join("lp0");
+    fs::write(&node, b"").unwrap();
+    let mut port = open_lp(&node, &root.join("sys"), Duration::from_secs(1)).unwrap();
+
+    assert_eq!(port.write(b"ok").unwrap(), 2);
 }
 
 #[test]
@@ -319,11 +389,25 @@ fn a_name_of_the_wrong_shape_for_its_kind_is_absent() {
 fn opening_a_missing_node_is_not_found() {
     let root = temp_root("missing");
 
-    let error = open_lp(&root.join("lp0"), Duration::from_secs(1))
+    let error = open_lp(&root.join("lp0"), &root.join("sys"), Duration::from_secs(1))
         .err()
         .unwrap();
 
     assert_eq!(error, OpenError::NotFound);
+}
+
+/// A node the agent may not open is a permission problem, usually a missing `lp` group, and the
+/// operator should read the system's reason rather than be told to look for another program.
+#[test]
+fn a_node_the_agent_may_not_open_fails_with_the_reason() {
+    use nix::errno::Errno;
+
+    for errno in [Errno::EACCES, Errno::EPERM] {
+        match lp_open_failure(errno) {
+            OpenError::Failed(reason) => assert_eq!(reason, errno.desc(), "{errno:?}"),
+            other => panic!("{errno:?} gave {other:?}"),
+        }
+    }
 }
 
 /// ENODEV and ENXIO mean the device behind the node is gone, which is not another program holding
