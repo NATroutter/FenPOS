@@ -72,8 +72,17 @@ pub fn render(
     linefeed: Linefeed,
     columns: u16,
 ) -> Result<Vec<u8>, SymbolEncodingError> {
+    // Initialisation, then per line its text, a style preamble allowance for each span and room
+    // for the line feed and a directive, so a typical receipt is rendered without regrowing.
+    let estimate = 5 + lines
+        .iter()
+        .map(|line| {
+            let text: usize = line.spans.iter().map(|span| span.text.len()).sum();
+            text + 8 * line.spans.len() + 16
+        })
+        .sum::<usize>();
     let mut renderer = Renderer {
-        out: Vec::new(),
+        out: Vec::with_capacity(estimate),
         active: None,
         cp,
         linefeed,

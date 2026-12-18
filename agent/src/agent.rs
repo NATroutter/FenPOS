@@ -37,7 +37,6 @@ use crate::logging;
 use crate::pair::client::PairingClient;
 use crate::pair::environment::{self, CODE_VARIABLE};
 use crate::pair::service::PairingService;
-use crate::print::queue::PrintQueue;
 use crate::print::service::{PortLookup, PrintService};
 use crate::print::settings::{AgentSettings, JobSettings};
 use crate::serial::manager::DeviceConnectionManager;
@@ -386,7 +385,6 @@ impl Agent {
         lifecycle.shutdown_grace = jobs.shutdown_grace;
 
         self.schedule_sweeps(timing);
-        PrintQueue::set_poll_interval(timing.queue_poll);
 
         logging::info(&format!(
             "Configuration applied: {} device(s)",

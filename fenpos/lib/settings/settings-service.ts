@@ -1630,7 +1630,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
 	{
 		key: "agent.queuePollMs",
 		label: "Print queue poll",
-		description: "How often an idle print queue checks for work. Lower is more responsive, higher is less idle CPU.",
+		description:
+			"How often an idle print queue checks for work on an older agent. Agents from 1.1.0 start new work as soon as it arrives and do not use this.",
 		category: "connections",
 		type: "integer",
 		...jobBound(agentSettingsSchema.shape.queuePollMs),

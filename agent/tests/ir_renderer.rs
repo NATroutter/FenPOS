@@ -135,6 +135,20 @@ fn renders_text_into_the_payload() {
     assert_eq!(job.lines, 1);
 }
 
+/// The golden fixtures pin the bytes. This pins that the buffer is sized up front: five bytes of
+/// initialisation plus, per line, its text, eight bytes for each span's style and sixteen spare.
+#[test]
+fn sizes_the_render_buffer_from_the_lines() {
+    let job = rendered(vec![
+        line(vec![span("Kahvi"), span("2.50")]),
+        line(vec![span("Total")]),
+    ]);
+
+    let estimate = 5 + (5 + 4 + 8 * 2 + 16) + (5 + 8 + 16);
+    assert!(job.payload.len() <= estimate);
+    assert_eq!(job.payload.capacity(), estimate);
+}
+
 #[test]
 fn counts_only_lines_that_advance_the_paper() {
     let job = rendered(vec![

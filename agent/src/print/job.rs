@@ -54,7 +54,7 @@ struct Mutable {
     failure: Option<String>,
     /// Held only while it may still be written. Kept until the record is evicted, it would let a
     /// server choose how much memory a day's printing occupied.
-    payload: Option<Arc<[u8]>>,
+    payload: Option<Arc<Vec<u8>>>,
 }
 
 /// A print job, shared as `Arc<PrintJob>`.
@@ -93,7 +93,7 @@ impl PrintJob {
                 started_at: None,
                 finished_at: None,
                 failure: None,
-                payload: Some(Arc::from(compiled.payload)),
+                payload: Some(Arc::new(compiled.payload)),
             }),
         })
     }
@@ -149,8 +149,9 @@ impl PrintJob {
     }
 
     /// The compiled ESC/POS payload, shared rather than copied because this is the hot path to
-    /// the printer and the bytes never change.
-    pub fn payload(&self) -> Result<Arc<[u8]>, PayloadReleased> {
+    /// the printer and the bytes never change. The buffer is moved into the `Arc` as it is, so a
+    /// large job is never duplicated in memory.
+    pub fn payload(&self) -> Result<Arc<Vec<u8>>, PayloadReleased> {
         self.lock().payload.clone().ok_or(PayloadReleased)
     }
 

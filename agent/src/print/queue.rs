@@ -33,13 +33,12 @@ use crate::util::text::safe;
 /// The failure recorded for a job still being written when shutdown gives up waiting.
 const SHUTDOWN_WHILE_PRINTING: &str = "Shutdown while printing; outcome unknown";
 
-/// How long an idle worker waits before checking its state again, in milliseconds.
+/// How long an idle worker waits before checking its state again.
 ///
-/// Every change a worker acts on also wakes it directly, so this is a backstop rather than the
-/// pace of the queue. It is one value for every queue on the agent because the server pushes one
-/// value for the whole agent, and it is re-read on every wait so a new value reaches queues that
-/// are already running.
-static POLL_INTERVAL_MS: AtomicU64 = AtomicU64::new(100);
+/// Every change a worker acts on also wakes it directly: a submission, a resume, a shutdown and
+/// the worker's own exit all notify the condition variable. This is only a backstop against a
+/// missed notification, so it is long enough that an idle queue costs nothing.
+pub const IDLE_BACKSTOP: Duration = Duration::from_secs(5);
 
 /// A job the queue would not take.
 ///
@@ -110,6 +109,8 @@ struct Shared {
     port: Arc<dyn PrinterPort>,
     inner: Mutex<Inner>,
     changed: Condvar,
+    /// How many times the worker woke because its wait ran out rather than because of a change.
+    idle_wakeups: AtomicU64,
 }
 
 impl Shared {
@@ -134,18 +135,6 @@ pub struct PrintQueue {
 }
 
 impl PrintQueue {
-    /// Sets how long an idle queue waits before checking for work again, for every queue on this
-    /// agent.
-    pub fn set_poll_interval(interval: Duration) {
-        let millis = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX);
-        POLL_INTERVAL_MS.store(millis, Ordering::Relaxed);
-    }
-
-    /// The idle poll interval every queue currently uses.
-    pub fn poll_interval() -> Duration {
-        Duration::from_millis(POLL_INTERVAL_MS.load(Ordering::Relaxed))
-    }
-
     /// Creates a queue holding at most `capacity` pending jobs for `port`.
     ///
     /// Job state changes are reported through the listener each job was created with, which runs
@@ -168,10 +157,18 @@ impl PrintQueue {
                     in_flight: None,
                 }),
                 changed: Condvar::new(),
+                idle_wakeups: AtomicU64::new(0),
             }),
             capacity,
             handle: Mutex::new(None),
         }
+    }
+
+    /// How many times the idle worker woke on its own timer. Exposed so tests can prove an idle
+    /// queue is not polling.
+    #[doc(hidden)]
+    pub fn idle_wakeups(&self) -> u64 {
+        self.shared.idle_wakeups.load(Ordering::Relaxed)
     }
 
     /// The port this queue feeds, so a caller can tell whether it has been replaced.
@@ -414,13 +411,14 @@ fn next_job(shared: &Shared) -> Option<Arc<PrintJob>> {
             inner.in_flight = Some(job.clone());
             return Some(job);
         }
-        // Zero would turn the backstop into a busy loop.
-        let wait = PrintQueue::poll_interval().max(Duration::from_millis(1));
-        inner = shared
+        let (guard, timeout) = shared
             .changed
-            .wait_timeout(inner, wait)
-            .unwrap_or_else(|e| e.into_inner())
-            .0;
+            .wait_timeout(inner, IDLE_BACKSTOP)
+            .unwrap_or_else(|e| e.into_inner());
+        inner = guard;
+        if timeout.timed_out() {
+            shared.idle_wakeups.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 

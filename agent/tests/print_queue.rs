@@ -382,17 +382,45 @@ fn reports_its_port_and_capacity() {
     assert_eq!(f.queue().port().device_name(), "fake");
 }
 
-/// The interval is process-wide and the tests in this binary run in parallel. Every other test
-/// is woken by a notification rather than by the poll, so the value set here cannot slow or
-/// break them, and it is put back to the default anyway.
 #[test]
-fn the_poll_interval_is_shared_and_read_back() {
-    let default = PrintQueue::poll_interval();
-    assert_eq!(default, Duration::from_millis(100));
+fn an_idle_queue_does_not_poll() {
+    let f = Fixture::new(0, 10);
+    f.queue().start();
 
-    PrintQueue::set_poll_interval(Duration::from_millis(250));
-    let changed = PrintQueue::poll_interval();
-    PrintQueue::set_poll_interval(default);
+    thread::sleep(Duration::from_secs(1));
 
-    assert_eq!(changed, Duration::from_millis(250));
+    let wakeups = f.queue().idle_wakeups();
+    assert!(
+        wakeups <= 2,
+        "an idle queue woke {wakeups} times in a second"
+    );
+}
+
+#[test]
+fn an_idle_queue_prints_new_work_at_once() {
+    let f = Fixture::new(1, 10);
+    f.queue().start();
+    thread::sleep(Duration::from_millis(300));
+
+    let started = Instant::now();
+    let job = f.submit(1).unwrap();
+
+    assert!(f.port.await_writes(Duration::from_millis(500)));
+    await_terminal(&job);
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn work_held_by_a_pause_prints_the_moment_it_resumes() {
+    let f = Fixture::new(1, 10);
+    let job = f.submit(1).unwrap();
+    f.queue().pause();
+    f.queue().start();
+    thread::sleep(Duration::from_millis(300));
+    assert!(!f.port.await_writes(Duration::from_millis(1)));
+
+    f.queue().resume();
+
+    assert!(f.port.await_writes(Duration::from_millis(500)));
+    await_terminal(&job);
 }

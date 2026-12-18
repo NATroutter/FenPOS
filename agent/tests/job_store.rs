@@ -351,6 +351,18 @@ fn a_new_job_is_queued_with_its_payload_and_sizes() {
 }
 
 #[test]
+fn the_payload_is_shared_not_copied() {
+    let clock = MovableClock::new();
+    let store = store(&clock, 10 * MINUTE, 500);
+    let compiled = compiled();
+    let original = compiled.payload.as_ptr();
+
+    let job = store.create("kitchen", compiled);
+
+    assert_eq!(job.payload().unwrap().as_ptr(), original);
+}
+
+#[test]
 fn cancel_only_applies_to_a_queued_job() {
     let clock = MovableClock::new();
     let store = store(&clock, 10 * MINUTE, 500);
