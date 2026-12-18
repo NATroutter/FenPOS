@@ -15,7 +15,7 @@ use fenpos_agent::serial::bounded::{OutputQueue, write_within};
 use fenpos_agent::serial::platform_linux::FdQueue;
 use fenpos_agent::serial::sysfs::{UsbIdentity, node_present, usb_identity_in, usb_printers};
 use fenpos_agent::serial::system::OpenError;
-use fenpos_agent::serial::usb_linux::open_lp;
+use fenpos_agent::serial::usb_linux::{lp_open_failure, open_lp};
 
 fn temp_root(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fenpos-usblp-{}-{tag}", std::process::id()));
@@ -324,4 +324,16 @@ fn opening_a_missing_node_is_not_found() {
         .unwrap();
 
     assert_eq!(error, OpenError::NotFound);
+}
+
+/// ENODEV and ENXIO mean the device behind the node is gone, which is not another program holding
+/// it. A node that exists but cannot be opened for any other reason is still reported as busy.
+#[test]
+fn a_node_whose_device_is_gone_is_not_found_rather_than_busy() {
+    use nix::errno::Errno;
+
+    assert_eq!(lp_open_failure(Errno::ENODEV), OpenError::NotFound);
+    assert_eq!(lp_open_failure(Errno::ENXIO), OpenError::NotFound);
+    assert_eq!(lp_open_failure(Errno::ENOENT), OpenError::NotFound);
+    assert!(matches!(lp_open_failure(Errno::EBUSY), OpenError::Busy(_)));
 }

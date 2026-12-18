@@ -9,6 +9,7 @@ use std::io;
 
 use crate::device::settings::SerialSettings;
 use crate::enums::{Connection, Parity};
+use crate::serial::chunked::CHUNK_BYTES;
 
 /// One serial port or USB printer as the system reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,12 @@ pub trait RawPort {
     fn take_warning(&mut self) -> Option<String> {
         None
     }
+
+    /// The most bytes to hand to [RawPort::write] at once. A port whose timeout bounds one
+    /// write as a whole sizes this so a healthy write finishes inside it.
+    fn chunk_bytes(&self) -> usize {
+        CHUNK_BYTES
+    }
 }
 
 /// Why the platform could not finish setting up a port that opened.
@@ -56,7 +63,7 @@ impl From<ApplyError> for OpenError {
     fn from(error: ApplyError) -> OpenError {
         match error {
             ApplyError::Unsupported(reason) => OpenError::Unsupported(reason),
-            ApplyError::Failed(reason) => OpenError::Busy(reason),
+            ApplyError::Failed(reason) => OpenError::Failed(reason),
         }
     }
 }
@@ -79,6 +86,9 @@ pub enum OpenError {
     /// The port exists but could not be opened, usually because another process holds it. The
     /// text is the system's reason, for diagnosis.
     Busy(String),
+    /// The port opened but a system call while setting it up failed, so it was closed again. The
+    /// text is the reason and is shown to the operator. Retrying may help.
+    Failed(String),
     /// The port opened but cannot carry a configured setting, so it was closed again. The text
     /// names the setting and is shown to the operator. Retrying cannot help.
     Unsupported(String),
@@ -88,7 +98,9 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpenError::NotFound => f.write_str("the port no longer exists"),
-            OpenError::Busy(reason) | OpenError::Unsupported(reason) => f.write_str(reason),
+            OpenError::Busy(reason)
+            | OpenError::Failed(reason)
+            | OpenError::Unsupported(reason) => f.write_str(reason),
         }
     }
 }
@@ -280,7 +292,7 @@ fn native_port(
     // SAFETY: the descriptor belongs to `port`, which is alive for this whole call.
     let fd = unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) };
     platform::set_nonblocking(fd)
-        .map_err(|e| OpenError::Busy(format!("Could not make the port nonblocking: {e}")))?;
+        .map_err(|e| OpenError::Failed(format!("Could not make the port nonblocking: {e}")))?;
     Ok(Box::new(DrainedPort {
         port,
         timeout: settings.write_timeout(),
@@ -313,19 +325,25 @@ impl RawPort for DrainedPort {
 /// On Windows the write timeout is the port's own and bounds each chunk as a whole: a write that
 /// runs out of time returns the count that went out, and the driver sends nothing more of it.
 /// Nothing is flushed afterwards, so a write returns as soon as the driver has taken the bytes.
+/// The chunk is sized from the port's speed so that a healthy chunk fits inside that timeout.
 #[cfg(not(target_os = "linux"))]
 fn native_port<P: io::Write + Send + 'static>(
     port: P,
-    _settings: &SerialSettings,
+    settings: &SerialSettings,
     warning: Option<String>,
 ) -> Result<Box<dyn RawPort + Send>, OpenError> {
-    Ok(Box::new(NativePort { port, warning }))
+    Ok(Box::new(NativePort {
+        port,
+        warning,
+        chunk: super::chunked::chunk_bytes_for(settings),
+    }))
 }
 
 #[cfg(not(target_os = "linux"))]
 struct NativePort<P> {
     port: P,
     warning: Option<String>,
+    chunk: usize,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -336,6 +354,10 @@ impl<P: io::Write> RawPort for NativePort<P> {
 
     fn take_warning(&mut self) -> Option<String> {
         self.warning.take()
+    }
+
+    fn chunk_bytes(&self) -> usize {
+        self.chunk
     }
 }
 
@@ -424,9 +446,12 @@ fn list_system_ports() -> Vec<PortInfo> {
 fn list_serial_ports() -> Vec<PortInfo> {
     use std::path::Path;
 
+    let sys = Path::new("/sys");
     let ports = serialport::available_ports().unwrap_or_default();
     let mut listed: Vec<PortInfo> = ports
         .iter()
+        // A UART the kernel registered with no hardware behind it opens but never carries data.
+        .filter(|info| !super::sysfs::is_phantom_uart(sys, short_name(&info.port_name)))
         .map(|info| {
             let name = short_name(&info.port_name).to_string();
             match super::sysfs::usb_identity(Path::new("/sys"), &name) {
@@ -455,19 +480,36 @@ fn list_serial_ports() -> Vec<PortInfo> {
     // The crate recognises only some buses. On kernels before 6.5 the onboard UARTs (ttyS*,
     // ttyAMA*, ttymxc*) sit on the platform bus, which it skips, so every other tty a driver has
     // claimed is added here as a port that is not USB.
-    for name in super::sysfs::bound_ttys(Path::new("/sys"), Path::new("/dev")) {
+    for name in super::sysfs::bound_ttys(sys, Path::new("/dev")) {
         if !listed.iter().any(|port| port.name == name) {
-            listed.push(PortInfo {
-                name,
-                description: String::new(),
-                vendor_id: 0,
-                product_id: 0,
-                serial_number: None,
-                connection: Connection::Serial,
-            });
+            listed.push(bound_port(sys, name));
         }
     }
     listed
+}
+
+/// A tty the sysfs pass found. The crate did not list it, so its USB identity comes from sysfs
+/// when it has one, and an onboard UART has none.
+#[cfg(target_os = "linux")]
+pub fn bound_port(sys_root: &std::path::Path, name: String) -> PortInfo {
+    match super::sysfs::usb_identity(sys_root, &name) {
+        Some(usb) => PortInfo {
+            name,
+            description: usb.description,
+            vendor_id: clamp_id(usb.vendor_id),
+            product_id: clamp_id(usb.product_id),
+            serial_number: usb.serial,
+            connection: Connection::Serial,
+        },
+        None => PortInfo {
+            name,
+            description: String::new(),
+            vendor_id: 0,
+            product_id: 0,
+            serial_number: None,
+            connection: Connection::Serial,
+        },
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -508,6 +550,7 @@ mod platform {
     use super::ApplyError;
     use crate::device::settings::SerialSettings;
     use crate::enums::{FlowControl, Parity};
+    use crate::serial::chunked::CHUNK_BYTES;
 
     pub fn check(settings: &SerialSettings) -> Result<(), String> {
         if matches!(settings.parity, Parity::Mark | Parity::Space)

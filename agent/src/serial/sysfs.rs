@@ -61,8 +61,16 @@ pub fn usb_identity_in(sys_root: &Path, class: &str, short_name: &str) -> Option
         .find_map(read_usb_device)
 }
 
+/// Whether the tty `name` is a UART slot the kernel registered with no hardware behind it. Such a
+/// slot has a driver and a node, but its `type` attribute reads 0. A tty with no `type` file is
+/// not judged, because only serial ports have one.
+pub fn is_phantom_uart(sys_root: &Path, name: &str) -> bool {
+    is_plain_name(name)
+        && read_trimmed(&sys_root.join("class/tty").join(name), "type").as_deref() == Some("0")
+}
+
 /// Every tty under `sys_root/class/tty` that a driver has claimed and that has a node under
-/// `dev_root`, sorted by name.
+/// `dev_root`, sorted by name. A phantom UART is skipped.
 ///
 /// A claimed device is real hardware, or at least a driver's idea of it, while the virtual
 /// consoles and pseudo terminals in the same class have no driver behind them. A node is required
@@ -81,6 +89,7 @@ pub fn bound_ttys(sys_root: &Path, dev_root: &Path) -> Vec<String> {
                 .join("device/driver")
                 .exists()
                 && dev_root.join(name).exists()
+                && !is_phantom_uart(sys_root, name)
         })
         .collect();
     names.sort();

@@ -6,7 +6,9 @@ mod linux {
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
+    use fenpos_agent::enums::Connection;
     use fenpos_agent::serial::sysfs::{UsbIdentity, bound_ttys, usb_identity};
+    use fenpos_agent::serial::system::bound_port;
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fenpos-sysfs-{}-{tag}", std::process::id()));
@@ -174,5 +176,65 @@ mod linux {
     fn no_tty_class_means_no_bound_ttys() {
         let root = temp_root("noclass");
         assert!(bound_ttys(&root, &root.join("dev")).is_empty());
+    }
+
+    /// A UART the kernel registered without any hardware behind it reports type 0.
+    #[test]
+    fn a_uart_whose_type_reads_zero_is_not_listed() {
+        let root = temp_root("phantom");
+        let dev = root.join("dev");
+        fs::create_dir_all(&dev).unwrap();
+        let driver = root.join("bus/platform/drivers/serial8250");
+        fs::create_dir_all(&driver).unwrap();
+        fs::create_dir_all(root.join("devices/platform/serial8250")).unwrap();
+        symlink(&driver, root.join("devices/platform/serial8250/driver")).unwrap();
+
+        for (name, kind) in [("ttyS0", "4"), ("ttyS1", "0")] {
+            link_tty(&root, name, &root.join("devices/platform/serial8250"));
+            write(&root.join("class/tty").join(name), "type", kind);
+            fs::write(dev.join(name), b"").unwrap();
+        }
+        // A tty that has no type file at all is still listed.
+        link_tty(&root, "ttyS2", &root.join("devices/platform/serial8250"));
+        fs::write(dev.join("ttyS2"), b"").unwrap();
+
+        assert_eq!(
+            bound_ttys(&root, &dev),
+            vec!["ttyS0".to_string(), "ttyS2".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_usb_adapter_found_by_the_sysfs_pass_keeps_its_identity() {
+        let root = temp_root("boundusb");
+        let usb_device = root.join("devices/usb1/1-5");
+        let tty_device = usb_device.join("1-5:1.0/ttyUSB0");
+        fs::create_dir_all(&tty_device).unwrap();
+        write(&usb_device, "idVendor", "1a86");
+        write(&usb_device, "idProduct", "7523");
+        write(&usb_device, "serial", "S9");
+        link_tty(&root, "ttyUSB0", &tty_device);
+
+        let port = bound_port(&root, "ttyUSB0".to_string());
+
+        assert_eq!(port.name, "ttyUSB0");
+        assert_eq!(port.vendor_id, 0x1a86);
+        assert_eq!(port.product_id, 0x7523);
+        assert_eq!(port.serial_number.as_deref(), Some("S9"));
+        assert_eq!(port.connection, Connection::Serial);
+    }
+
+    #[test]
+    fn a_port_with_no_usb_parent_is_listed_with_a_blank_identity() {
+        let root = temp_root("boundplain");
+        let device = root.join("devices/platform/serial8250");
+        fs::create_dir_all(&device).unwrap();
+        link_tty(&root, "ttyS0", &device);
+
+        let port = bound_port(&root, "ttyS0".to_string());
+
+        assert_eq!((port.vendor_id, port.product_id), (0, 0));
+        assert_eq!(port.serial_number, None);
+        assert_eq!(port.connection, Connection::Serial);
     }
 }

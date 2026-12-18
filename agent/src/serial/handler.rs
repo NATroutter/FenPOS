@@ -282,9 +282,17 @@ impl SerialHandler {
             Err(OpenError::NotFound) => self.fail_missing(state),
             Err(OpenError::Busy(reason)) => {
                 let message =
-                    format!("Could not open {port_name}; it may be in use by another process");
+                    format!("Could not open {port_name}. Another program may be using it.");
                 logging::error(&format!("{} {message}", self.tag()));
                 logging::debug(&format!("{} {reason}", self.tag()));
+                state.last_failure = Some(message);
+                state.settings_unsupported = false;
+                self.set_status(ConnectionStatus::FailedToConnect);
+                ConnectionStatus::FailedToConnect
+            }
+            Err(OpenError::Failed(reason)) => {
+                let message = format!("Could not set up {port_name}: {reason}");
+                logging::error(&format!("{} {message}", self.tag()));
                 state.last_failure = Some(message);
                 state.settings_unsupported = false;
                 self.set_status(ConnectionStatus::FailedToConnect);
@@ -515,7 +523,8 @@ impl PrinterPort for SerialHandler {
             )));
         };
 
-        match chunked::write_all(|chunk| port.write(chunk), payload) {
+        let chunk_bytes = port.chunk_bytes();
+        match chunked::write_all(|chunk| port.write(chunk), payload, chunk_bytes) {
             Ok(written) if written == payload.len() => Ok(()),
             // A partial write leaves the printer mid-command, so it is a failure even though some
             // bytes arrived. The port itself is still there, so the connection stays.

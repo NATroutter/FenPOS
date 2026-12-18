@@ -47,6 +47,10 @@ fn a_busy_port_fails_to_connect() {
 
     assert_eq!(handler.connect(), ConnectionStatus::FailedToConnect);
     assert_eq!(ports.opened(), vec!["COM3".to_string()]);
+    assert_eq!(
+        handler.last_failure().as_deref(),
+        Some("Could not open COM3. Another program may be using it.")
+    );
 }
 
 #[test]
@@ -404,18 +408,24 @@ fn a_flow_control_setting_the_driver_dropped_is_reported_and_the_port_connects()
 }
 
 /// A port that opened but whose settings could not be applied, for a reason unrelated to the
-/// settings, keeps being retried.
+/// settings, keeps being retried and names the reason.
 #[test]
-fn a_port_whose_settings_failed_to_apply_keeps_retrying() {
+fn a_setup_failure_names_its_reason_and_can_be_retried() {
     let ports = FakePorts::new(vec![usb_port("COM3", Some("A1"))]);
-    ports.fail_open(Some(OpenError::Busy(
-        "Could not apply the port settings: I/O error".to_string(),
+    ports.fail_open(Some(OpenError::Failed(
+        "Could not apply the port settings: Input/output error".to_string(),
     )));
     let mut settings = serial_settings("COM3");
     settings.auto_reconnect = true;
     let handler = handler(&ports, settings);
 
     assert_eq!(handler.connect(), ConnectionStatus::FailedToConnect);
+    let failure = handler.last_failure().unwrap();
+    assert_eq!(
+        failure,
+        "Could not set up COM3: Could not apply the port settings: Input/output error"
+    );
+    assert!(!failure.contains("another") && !failure.contains("in use"));
     handler.start_reconnect_loop();
     assert!(handler.is_reconnecting());
 
