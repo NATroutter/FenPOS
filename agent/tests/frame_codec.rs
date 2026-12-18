@@ -899,6 +899,130 @@ fn measures_the_cap_in_bytes_rather_than_characters() {
     );
 }
 
+/// A `config.sync` whose `devices` array holds `count` numbers, so each one costs a value.
+fn config_sync_of_numbers(count: usize) -> String {
+    format!(
+        r#"{{"type":"config.sync","devices":[{}],"assets":[]}}"#,
+        vec!["1"; count].join(",")
+    )
+}
+
+#[test]
+fn a_frame_of_numbers_past_the_value_cap_is_refused() {
+    let flood = config_sync_of_numbers(codec::MAX_FRAME_TOKENS + 1);
+    assert!(flood.len() < MAX_FRAME_BYTES);
+
+    let message = refusal(&flood);
+    assert!(message.contains("more than"), "{message}");
+    assert_eq!(
+        format!("frame has more than {} values", codec::MAX_FRAME_TOKENS),
+        message
+    );
+}
+
+#[test]
+fn the_value_cap_is_exact() {
+    // Seven values besides the numbers: the root, three colons, two commas between fields, and
+    // the two arrays' opening brackets less the first comma of the numbers.
+    let at_the_cap = config_sync_of_numbers(codec::MAX_FRAME_TOKENS - 7);
+    let message = refusal(&at_the_cap);
+    assert!(!message.contains("more than"), "{message}");
+    assert!(message.contains("limit is"), "{message}");
+
+    let past_it = config_sync_of_numbers(codec::MAX_FRAME_TOKENS - 6);
+    assert!(refusal(&past_it).contains("more than"));
+}
+
+/// A `job.dispatch` at every wire limit: the most lines, the most spans per line each carrying all
+/// seven fields, and the most directives per line, each the one that costs the most values.
+fn largest_job_dispatch() -> String {
+    let span = span("");
+    let spans = vec![span; codec::MAX_SPANS_PER_LINE].join(",");
+    let directive = inline_image(1, 1, "gA==");
+    let directives = vec![directive; codec::MAX_DIRECTIVES_PER_LINE].join(",");
+    let line = format!(r#"{{"align":"LEFT","spans":[{spans}],"directives":[{directives}]}}"#);
+    let lines = vec![line; codec::MAX_LINES].join(",");
+    format!(
+        r#"{{"type":"job.dispatch","job":{{"jobId":"job-1","device":"kitchen","linefeed":"LF","lines":[{lines}]}}}}"#
+    )
+}
+
+#[test]
+fn the_largest_legitimate_job_is_under_the_value_cap() {
+    let raw = largest_job_dispatch();
+    assert!(raw.len() < MAX_FRAME_BYTES, "{} bytes", raw.len());
+    match read(&raw) {
+        ServerFrame::JobDispatch(job) => {
+            assert_eq!(codec::MAX_LINES, job.lines.len());
+            assert_eq!(codec::MAX_SPANS_PER_LINE, job.lines[0].spans.len());
+            assert_eq!(
+                codec::MAX_DIRECTIVES_PER_LINE,
+                job.lines[0].directives.len()
+            );
+        }
+        other => panic!("expected job.dispatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_largest_legitimate_config_sync_is_under_the_value_cap() {
+    let device = r#"{"name":"kitchen","port":"COM3","baudRate":9600,"dataBits":8,"stopBits":1,
+ "parity":"NONE","flowControl":"NONE","writeTimeoutMs":5000,"autoConnect":true,
+ "autoReconnect":true,"reconnectDelaySeconds":5,"columns":42,"codepage":"CP858",
+ "paused":false,"maxQueueDepth":100,"connection":"SERIAL"}"#;
+    let devices = vec![device; codec::MAX_DEVICES].join(",");
+    let asset = r#"{"name":"logo","widthDots":1,"heightDots":1,"data":"gA=="}"#;
+    let assets = vec![asset; codec::MAX_SYNCED_RASTERS].join(",");
+    let raw = format!(
+        r#"{{"type":"config.sync","devices":[{devices}],"assets":[{assets}],
+ "jobs":{{"retentionMinutes":60,"maxRecords":1000,"shutdownGraceSeconds":10}},
+ "agent":{{"statusIntervalSeconds":30,"evictionIntervalSeconds":60,"queuePollMs":100}}}}"#
+    );
+
+    let sync = config_sync(&raw);
+    assert_eq!(codec::MAX_DEVICES, sync.devices.len());
+    assert_eq!(codec::MAX_SYNCED_RASTERS, sync.assets.len());
+}
+
+#[test]
+fn the_value_cap_covers_the_largest_frames_with_room_to_spare() {
+    const { assert!(codec::MAX_FRAME_TOKENS > codec::LARGEST_FRAME_TOKENS) };
+}
+
+#[test]
+fn commas_inside_strings_do_not_count() {
+    let text = ",".repeat(500);
+    let frame = dispatch(&span(""), "").replacen("Kahvi", &text, 1);
+    match read(&frame) {
+        ServerFrame::JobDispatch(job) => assert_eq!(text, job.lines[0].spans[0].text),
+        other => panic!("expected job.dispatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn brackets_colons_and_escaped_quotes_inside_strings_do_not_count() {
+    // Past the cap if the contents of the strings were counted, and a string that ends on an
+    // escaped quote must not end the string early.
+    let noisy = r#"[{:,]\"[{:,]"#.repeat(200_000);
+    let raw = format!(r#"{{"type":"job.cancel","jobId":"j1","pad":"{noisy}"}}"#);
+    assert!(raw.len() < MAX_FRAME_BYTES);
+    match read(&raw) {
+        ServerFrame::JobCancel { job_id } => assert_eq!("j1", job_id),
+        other => panic!("expected job.cancel, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_backslash_before_the_closing_quote_ends_the_string_correctly() {
+    // The string value is a single backslash, so the quote after the escaped one closes it and
+    // the colon after it is a real value.
+    let flood = format!(
+        r#"{{"type":"job.cancel","jobId":"j1","a":"\\","b":[{}]}}"#,
+        vec!["1"; codec::MAX_FRAME_TOKENS].join(",")
+    );
+    assert!(refusal(&flood).contains("more than"));
+}
+
 #[test]
 fn refuses_malformed_json() {
     assert_eq!("frame was not valid JSON", refusal("{ not json"));

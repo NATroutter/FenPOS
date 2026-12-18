@@ -10,7 +10,7 @@
 
 mod support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -377,9 +377,11 @@ async fn omits_outstanding_when_it_has_no_answer() {
 }
 
 /// The server reads the first frame of a connection as its handshake. A frame another thread
-/// sends while the hello is still being built must not overtake it.
+/// sends while the hello is still being built must neither overtake it nor be lost: the hello's
+/// list of outstanding jobs was read before the frame, so the server learns of the frame's news
+/// only from the frame itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nothing_reaches_the_server_ahead_of_the_hello() {
+async fn a_frame_sent_while_the_hello_is_built_follows_it() {
     let _gate = exclusive().await;
     let server = FakeLinkServer::start().await;
     let (_dir, store) = paired_store("hello-first", &server.uri(), "token");
@@ -387,18 +389,29 @@ async fn nothing_reaches_the_server_ahead_of_the_hello() {
     let client = LinkClient::new(store, info(), frames);
     let link: Arc<OnceLock<Weak<LinkClient>>> = Arc::new(OnceLock::new());
     let early = link.clone();
+    let taken = Arc::new(AtomicBool::new(false));
+    let reported = taken.clone();
     client.outstanding_jobs(Box::new(move || {
-        // A print worker reporting a job at the moment the hello is being built.
+        // A print worker reporting a job at the moment the hello is being built. The list is
+        // read first, so the frame is sent after the snapshot and before anything is published.
+        let snapshot = Some(Vec::new());
         if let Some(client) = early.get().and_then(Weak::upgrade) {
-            client.send(log_line("sent while the hello was being built".to_string()));
+            let sent = client.send(log_line("sent while the hello was being built".to_string()));
+            reported.store(sent, Ordering::SeqCst);
         }
-        Some(Vec::new())
+        snapshot
     }));
     link.set(Arc::downgrade(&client)).unwrap();
     client.start();
 
     let first = await_frame(&server).await;
     assert!(first.contains("\"type\":\"hello\""), "{first}");
+    let second = await_frame(&server).await;
+    assert!(
+        second.contains("sent while the hello was being built"),
+        "{second}"
+    );
+    assert!(taken.load(Ordering::SeqCst), "send reported the frame lost");
     client.shutdown().await;
 }
 

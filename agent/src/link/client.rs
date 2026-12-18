@@ -34,7 +34,6 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::ClientConfig;
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
-use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -51,6 +50,7 @@ use super::agent_info::AgentInfo;
 use super::backoff::Backoff;
 use super::codec;
 use super::frames::{AgentFrame, Hello, PROTOCOL_VERSION, ServerFrame};
+use super::outbound::{self, MAX_OUTBOUND_BYTES, OutboundError, OutboundReceiver, OutboundSender};
 use crate::logging;
 use crate::net::tls::{self, UNTRUSTED_HINT};
 use crate::store::IdentityStore;
@@ -93,14 +93,6 @@ pub const MAX_OUTBOUND_FRAME_BYTES: usize = 256 * 1024;
 /// Longest `job.update` error message and `command.result` message sent, in UTF-16 units. The
 /// server refuses a longer one outright, so it is cut to fit rather than lost.
 pub const MAX_REPORTED_MESSAGE_UNITS: usize = 512;
-
-/// Frames that may wait to be written.
-///
-/// Bounded so a stalled socket cannot grow this process without limit: at the frame cap this is
-/// at most 16 MiB, the same as one inbound frame, and real frames are well under a kilobyte. A
-/// frame that finds the queue full is dropped and reported, the same as one sent while the link is
-/// down, because the server settles everything it missed on the next handshake.
-const OUTBOUND_QUEUE: usize = 64;
 
 /// Most raw frame text, in UTF-8 bytes, held between the socket and the dispatcher.
 ///
@@ -171,7 +163,17 @@ struct Inner {
     stop: Option<watch::Sender<Option<String>>>,
     task: Option<JoinHandle<()>>,
     /// Where frames go while a socket is open.
-    outbound: Option<mpsc::Sender<Message>>,
+    outbound: Option<OutboundSender>,
+    /// Frames sent while the hello is being built. The hello must be the first frame on the wire,
+    /// so these wait for it and follow it, rather than being dropped for want of a queue.
+    handshake: Option<HandshakeBuffer>,
+}
+
+/// Frames accepted ahead of the hello, in order, with the bytes they hold.
+#[derive(Default)]
+struct HandshakeBuffer {
+    frames: Vec<String>,
+    bytes: usize,
 }
 
 /// Holds the authenticated WebSocket to the server.
@@ -270,6 +272,7 @@ impl LinkClient {
                 stop: None,
                 task: None,
                 outbound: None,
+                handshake: None,
             }),
             attempts: AtomicU64::new(0),
             unpaired: Mutex::new(None),
@@ -301,6 +304,7 @@ impl LinkClient {
         inner.state = LinkState::Connecting;
         inner.identity = Some(identity.clone());
         inner.outbound = None;
+        inner.handshake = None;
         inner.stop = Some(stop_tx);
         self.attempts.store(0, Ordering::Relaxed);
         let link = self.clone();
@@ -331,6 +335,7 @@ impl LinkClient {
         inner.state = LinkState::Stopped;
         inner.identity = None;
         inner.outbound = None;
+        inner.handshake = None;
     }
 
     /// Stops for good, as [`stop`](Self::stop) does, and waits for the link's tasks to finish.
@@ -512,20 +517,39 @@ impl LinkClient {
         stop: &mut StopSignal,
     ) -> Ended {
         let (sink, mut source) = socket.split();
-        let (outbound, queue) = mpsc::channel(OUTBOUND_QUEUE);
+        let (outbound, queue) = outbound::channel(MAX_OUTBOUND_BYTES);
         let (close_tx, close_rx) = oneshot::channel();
         let mut writer = tokio::spawn(write(sink, queue, stop.clone(), close_rx));
 
-        // Built before the lock is taken, because building it asks for the outstanding jobs.
+        // Opened before the hello is built, because building it reads the outstanding jobs and a
+        // frame sent after that read is news the hello does not carry. With no buffer, `send`
+        // would refuse that frame and the server would settle its job as lost.
+        {
+            let mut inner = self.lock();
+            if inner.run == run {
+                inner.handshake = Some(HandshakeBuffer::default());
+            }
+        }
+        // Built before the lock is taken for good, because building it asks for the outstanding
+        // jobs.
         let hello = self.encoded_hello();
         let installed = {
             let mut inner = self.lock();
             if inner.run == run {
                 // The server reads the first frame as the handshake. The hello goes into the
-                // fresh queue before the queue is published, under the lock `send` queues under,
-                // so nothing another thread sends can reach the server ahead of it.
-                let queued =
-                    hello.is_some_and(|hello| outbound.try_send(Message::text(hello)).is_ok());
+                // fresh queue first, then whatever was sent while it was built, then the queue
+                // is published, all under the lock `send` queues under, so nothing another
+                // thread sends can reach the server ahead of it or out of order.
+                let queued = hello.is_some_and(|hello| outbound.try_send(hello).is_ok());
+                if let Some(buffered) = inner.handshake.take() {
+                    for frame in buffered.frames {
+                        if outbound.try_send(frame).is_err() {
+                            logging::warn(
+                                "Dropped a frame sent while the hello was being built: the queue refused it. The server settles this on the next handshake.",
+                            );
+                        }
+                    }
+                }
                 inner.outbound = Some(outbound);
                 inner.state = LinkState::Connected;
                 Some(queued)
@@ -546,6 +570,7 @@ impl LinkClient {
             let mut inner = self.lock();
             if inner.run == run {
                 inner.outbound = None;
+                inner.handshake = None;
             }
         }
         // The writer finishes on its own once nothing can queue for it, after any close it was
@@ -739,7 +764,7 @@ impl FrameSender for LinkClient {
     fn send(&self, frame: AgentFrame) -> bool {
         let kind = frame.type_name();
         // Checked before the frame is serialised, so a down link costs nothing more than the line.
-        if self.lock().outbound.is_none() {
+        if self.lock().is_down() {
             logging::warn(&format!(
                 "Dropped {kind}: the link is down. The server settles this on the next handshake."
             ));
@@ -758,10 +783,26 @@ impl FrameSender for LinkClient {
         // Queued under the lock `stop` takes, so a frame is either in the queue before a stop
         // begins, and goes out ahead of the close frame, or refused because the queue is gone.
         let queued = {
-            let inner = self.lock();
-            match &inner.outbound {
-                Some(outbound) => outbound.try_send(Message::text(json)),
-                None => Err(TrySendError::Closed(Message::text(String::new()))),
+            let mut inner = self.lock();
+            let Inner {
+                outbound,
+                handshake,
+                ..
+            } = &mut *inner;
+            match (outbound, handshake) {
+                (Some(outbound), _) => outbound.try_send(json),
+                // The hello is still being built. The frame waits for it, under the same limit
+                // the queue itself would apply.
+                (None, Some(buffer)) => {
+                    if buffer.bytes + json.len() > MAX_OUTBOUND_BYTES {
+                        Err(OutboundError::Full)
+                    } else {
+                        buffer.bytes += json.len();
+                        buffer.frames.push(json);
+                        Ok(())
+                    }
+                }
+                (None, None) => Err(OutboundError::Closed),
             }
         };
         match queued {
@@ -769,19 +810,26 @@ impl FrameSender for LinkClient {
                 logging::debug(&format!("Sent {kind}"));
                 true
             }
-            Err(TrySendError::Full(_)) => {
+            Err(OutboundError::Full) => {
                 logging::warn(&format!(
-                    "Could not send {kind}: {OUTBOUND_QUEUE} frames are already waiting for the network"
+                    "Could not send {kind}: {MAX_OUTBOUND_BYTES} bytes are already waiting for the network"
                 ));
                 false
             }
-            Err(TrySendError::Closed(_)) => {
+            Err(OutboundError::Closed) => {
                 logging::warn(&format!(
                     "Dropped {kind}: the link is down. The server settles this on the next handshake."
                 ));
                 false
             }
         }
+    }
+}
+
+impl Inner {
+    /// Whether a frame has nowhere to go: no socket queue and no hello being built.
+    fn is_down(&self) -> bool {
+        self.outbound.is_none() && self.handshake.is_none()
     }
 }
 
@@ -795,6 +843,7 @@ fn halt_locked(inner: &mut Inner, run: u64) -> bool {
     inner.state = LinkState::Stopped;
     inner.identity = None;
     inner.outbound = None;
+    inner.handshake = None;
     true
 }
 
@@ -920,7 +969,7 @@ async fn connect(
 /// printed as failed.
 async fn write(
     mut sink: Writer,
-    mut queue: mpsc::Receiver<Message>,
+    mut queue: OutboundReceiver,
     mut stop: StopSignal,
     mut close: oneshot::Receiver<CloseFrame>,
 ) {
@@ -933,7 +982,7 @@ async fn write(
                 // stop is visible here, and emptying it with `try_recv` sends exactly what was
                 // accepted.
                 let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
-                    while let Ok(message) = queue.try_recv() {
+                    while let Some(message) = queue.try_recv() {
                         if sink.send(message).await.is_err() {
                             return;
                         }

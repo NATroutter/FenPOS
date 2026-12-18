@@ -11,6 +11,7 @@ pub mod dispatcher;
 pub mod frames;
 mod instant;
 pub mod ir;
+pub mod outbound;
 pub mod raw_limit;
 
 pub use codec::ProtocolError;

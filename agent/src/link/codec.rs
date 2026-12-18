@@ -108,6 +108,72 @@ pub const MAX_PORT_CHARS: usize = 256;
 /// server. That field has no minimum there, so there is none here.
 pub const MAX_AGENT_NAME_CHARS: usize = 128;
 
+/// Values a JSON object with `fields` members costs against [`MAX_FRAME_TOKENS`]: the `{`, a `:`
+/// per member and a `,` between members.
+const fn object_values(fields: usize) -> usize {
+    2 * fields
+}
+
+/// Values the framing of an array of `elements` costs: the `[` and a `,` between elements. Each
+/// element's own contents are counted separately.
+const fn array_values(elements: usize) -> usize {
+    if elements == 0 { 1 } else { elements }
+}
+
+/// Members of a span, a device, a synced raster and the inline source of an image directive.
+const SPAN_FIELDS: usize = 7;
+const DEVICE_FIELDS: usize = 16;
+const ASSET_FIELDS: usize = 4;
+const IMAGE_DIRECTIVE_FIELDS: usize = 2;
+const INLINE_SOURCE_FIELDS: usize = 4;
+
+/// Values in the costliest directive: an image carrying its own dots, which is an object holding
+/// an object.
+const MAX_DIRECTIVE_VALUES: usize =
+    object_values(IMAGE_DIRECTIVE_FIELDS) + object_values(INLINE_SOURCE_FIELDS);
+
+/// Values in one line at every per-line limit: its three members, a full array of spans and a
+/// full array of directives.
+const MAX_LINE_VALUES: usize = object_values(3)
+    + array_values(MAX_SPANS_PER_LINE)
+    + MAX_SPANS_PER_LINE * object_values(SPAN_FIELDS)
+    + array_values(MAX_DIRECTIVES_PER_LINE)
+    + MAX_DIRECTIVES_PER_LINE * MAX_DIRECTIVE_VALUES;
+
+/// Values in a `job.dispatch` at every limit: the envelope, the job's four members and a full
+/// array of full lines.
+const MAX_DISPATCH_VALUES: usize =
+    object_values(2) + object_values(4) + array_values(MAX_LINES) + MAX_LINES * MAX_LINE_VALUES;
+
+/// Values in a `config.sync` at every limit: the envelope, a full array of devices, a full array of
+/// rasters and both settings objects.
+const MAX_CONFIG_VALUES: usize = object_values(5)
+    + array_values(MAX_DEVICES)
+    + MAX_DEVICES * object_values(DEVICE_FIELDS)
+    + array_values(MAX_SYNCED_RASTERS)
+    + MAX_SYNCED_RASTERS * object_values(ASSET_FIELDS)
+    + 2 * object_values(3);
+
+/// The most values any frame the server legitimately sends can hold.
+pub const LARGEST_FRAME_TOKENS: usize = if MAX_DISPATCH_VALUES > MAX_CONFIG_VALUES {
+    MAX_DISPATCH_VALUES
+} else {
+    MAX_CONFIG_VALUES
+};
+
+/// Steps the value cap moves in, so a small change to a wire limit does not move it.
+const FRAME_TOKENS_STEP: usize = 250_000;
+
+/// Most values a frame may hold, counting every `,` `:` `[` and `{` outside a string.
+///
+/// The byte cap alone does not bound the work of parsing: a frame of nothing but short numbers is
+/// a few million values, and each becomes a heap-allocated node in the parsed tree, which costs
+/// hundreds of megabytes. This is [`LARGEST_FRAME_TOKENS`] rounded up to the next
+/// [`FRAME_TOKENS_STEP`] above it, so the largest frame the wire limits allow always fits with
+/// room to spare and a frame past it is refused before any tree is built.
+pub const MAX_FRAME_TOKENS: usize =
+    (LARGEST_FRAME_TOKENS / FRAME_TOKENS_STEP + 1) * FRAME_TOKENS_STEP;
+
 /// A frame could not be understood.
 ///
 /// Callers on the receive path log it and keep the connection open: one malformed frame must
@@ -202,6 +268,9 @@ fn parse_object(raw: &str) -> Result<Fields> {
     {
         return refuse("frame was not a JSON object");
     }
+    if exceeds_value_cap(text) {
+        return refuse(format!("frame has more than {MAX_FRAME_TOKENS} values"));
+    }
     // The parser's own depth limit turns pathological nesting into an error before it can
     // exhaust the stack.
     match serde_json::from_str::<Value>(text) {
@@ -209,6 +278,42 @@ fn parse_object(raw: &str) -> Result<Fields> {
         Ok(_) => refuse("frame was not a JSON object"),
         Err(_) => refuse("frame was not valid JSON"),
     }
+}
+
+/// Whether the text holds more than [`MAX_FRAME_TOKENS`] values, counted without building
+/// anything.
+///
+/// One pass over the bytes, allocating nothing. A `"` outside a string opens one and a `"` inside
+/// one closes it unless a backslash escaped it, so brackets, colons and commas within text are not
+/// counted. Every byte of a multi-byte character is above 0x7F, so none can be mistaken for a
+/// quote, a backslash or a separator. It stops at the first value past the cap.
+fn exceeds_value_cap(text: &str) -> bool {
+    let mut values = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &byte in text.as_bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b',' | b':' | b'[' | b'{' => {
+                    values += 1;
+                    if values > MAX_FRAME_TOKENS {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// Reads a raw write, bounding the payload before anything decodes it.
