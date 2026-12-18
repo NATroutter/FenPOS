@@ -34,7 +34,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.title="FenPOS Agent" \
-      org.opencontainers.image.description="Printer agent for FenPOS: drives serial ESC/POS printers" \
+      org.opencontainers.image.description="Printer agent for FenPOS: drives serial and USB ESC/POS printers" \
       org.opencontainers.image.source="https://github.com/NATroutter/FenPOS" \
       org.opencontainers.image.licenses="MIT"
 

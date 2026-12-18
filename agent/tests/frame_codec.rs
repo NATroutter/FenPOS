@@ -963,8 +963,9 @@ fn the_largest_legitimate_job_is_under_the_value_cap() {
     }
 }
 
-#[test]
-fn the_largest_legitimate_config_sync_is_under_the_value_cap() {
+/// A `config.sync` at every wire limit: the most devices, each with every field, the most rasters
+/// and both settings objects.
+fn largest_config_sync() -> String {
     let device = r#"{"name":"kitchen","port":"COM3","baudRate":9600,"dataBits":8,"stopBits":1,
  "parity":"NONE","flowControl":"NONE","writeTimeoutMs":5000,"autoConnect":true,
  "autoReconnect":true,"reconnectDelaySeconds":5,"columns":42,"codepage":"CP858",
@@ -972,15 +973,59 @@ fn the_largest_legitimate_config_sync_is_under_the_value_cap() {
     let devices = vec![device; codec::MAX_DEVICES].join(",");
     let asset = r#"{"name":"logo","widthDots":1,"heightDots":1,"data":"gA=="}"#;
     let assets = vec![asset; codec::MAX_SYNCED_RASTERS].join(",");
-    let raw = format!(
+    format!(
         r#"{{"type":"config.sync","devices":[{devices}],"assets":[{assets}],
  "jobs":{{"retentionMinutes":60,"maxRecords":1000,"shutdownGraceSeconds":10}},
  "agent":{{"statusIntervalSeconds":30,"evictionIntervalSeconds":60,"queuePollMs":100}}}}"#
-    );
+    )
+}
+
+#[test]
+fn the_largest_legitimate_config_sync_is_under_the_value_cap() {
+    let raw = largest_config_sync();
 
     let sync = config_sync(&raw);
     assert_eq!(codec::MAX_DEVICES, sync.devices.len());
     assert_eq!(codec::MAX_SYNCED_RASTERS, sync.assets.len());
+}
+
+/// Counts what the codec's pre-scan counts: every `,` `:` `[` and `{` outside a string.
+fn scanned_values(text: &str) -> usize {
+    let mut values = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for byte in text.bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b',' | b':' | b'[' | b'{' => values += 1,
+                _ => {}
+            }
+        }
+    }
+    values
+}
+
+/// The value counts behind the cap are written out by hand from the wire limits. The largest
+/// legitimate frames, built from those same limits, must cost exactly what was written.
+#[test]
+fn the_hand_counted_values_match_the_largest_frames() {
+    assert_eq!(
+        scanned_values(&largest_job_dispatch()),
+        codec::MAX_DISPATCH_VALUES
+    );
+    assert_eq!(
+        scanned_values(&largest_config_sync()),
+        codec::MAX_CONFIG_VALUES
+    );
 }
 
 #[test]

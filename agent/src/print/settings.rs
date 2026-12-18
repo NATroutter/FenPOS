@@ -34,7 +34,8 @@ pub struct AgentSettings {
     pub status_interval: Duration,
     /// How often expired job records are swept.
     pub eviction_interval: Duration,
-    /// How long an idle print queue waits before checking for work again.
+    /// The idle poll interval older agents use. Read and validated so a server that sends it
+    /// stays compatible, but nothing in this agent uses it: an idle queue wakes when work arrives.
     pub queue_poll: Duration,
 }
 

@@ -80,6 +80,10 @@ impl PrintJob {
     ) -> Arc<PrintJob> {
         let submitted_at = clock();
         let byte_count = compiled.payload.len();
+        // The payload is held until the job prints, so whatever spare capacity rendering left in
+        // it is given back first.
+        let mut payload = compiled.payload;
+        payload.shrink_to_fit();
         Arc::new(PrintJob {
             id,
             device,
@@ -93,7 +97,7 @@ impl PrintJob {
                 started_at: None,
                 finished_at: None,
                 failure: None,
-                payload: Some(Arc::new(compiled.payload)),
+                payload: Some(Arc::new(payload)),
             }),
         })
     }

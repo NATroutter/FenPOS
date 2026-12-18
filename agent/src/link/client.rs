@@ -90,6 +90,10 @@ pub const MAX_CLOSE_REASON_BYTES: usize = 123;
 /// take every printer offline for one oversized report.
 pub const MAX_OUTBOUND_FRAME_BYTES: usize = 256 * 1024;
 
+/// Most bytes held for a hello still being built. One largest frame short of the queue's limit,
+/// so the hello, which goes into the queue ahead of them, always has room.
+const HANDSHAKE_BUFFER_BYTES: usize = MAX_OUTBOUND_BYTES - MAX_OUTBOUND_FRAME_BYTES;
+
 /// Longest `job.update` error message and `command.result` message sent, in UTF-16 units. The
 /// server refuses a longer one outright, so it is cut to fit rather than lost.
 pub const MAX_REPORTED_MESSAGE_UNITS: usize = 512;
@@ -304,7 +308,7 @@ impl LinkClient {
         inner.state = LinkState::Connecting;
         inner.identity = Some(identity.clone());
         inner.outbound = None;
-        inner.handshake = None;
+        drop_handshake(&mut inner, "the link restarted");
         inner.stop = Some(stop_tx);
         self.attempts.store(0, Ordering::Relaxed);
         let link = self.clone();
@@ -317,10 +321,12 @@ impl LinkClient {
     /// Stops connecting and closes the socket, if there is one, sending `reason` in the close
     /// frame for the server's log.
     ///
-    /// Every frame [`send`](FrameSender::send) accepted before this call is written, in the order
-    /// it was accepted, before the close frame. Sending those frames and the close frame share one
-    /// close timeout, so a server that stopped reading cannot hold the socket open, and what has
-    /// not gone out by then is dropped. From this call on, `send` refuses frames.
+    /// Every frame [`send`](FrameSender::send) put in the socket's queue before this call is
+    /// written, in the order it was accepted, before the close frame. Sending those frames and the
+    /// close frame share one close timeout, so a server that stopped reading cannot hold the socket
+    /// open, and what has not gone out by then is dropped. Frames held while a hello was being
+    /// built never reach a socket: they are dropped here, and the log says how many. From this
+    /// call on, `send` refuses frames.
     ///
     /// The client stays usable: [`start`](Self::start) after this connects again, which is what
     /// lets an unpair followed by a pair work in one session.
@@ -335,7 +341,7 @@ impl LinkClient {
         inner.state = LinkState::Stopped;
         inner.identity = None;
         inner.outbound = None;
-        inner.handshake = None;
+        drop_handshake(&mut inner, "the link stopped");
     }
 
     /// Stops for good, as [`stop`](Self::stop) does, and waits for the link's tasks to finish.
@@ -641,6 +647,9 @@ impl LinkClient {
                             self.pending_limit
                         ));
                         request_close(&mut close, TOO_MANY_PENDING);
+                        // Reading on until the server answers lets the socket close cleanly, so
+                        // the server reads the close frame instead of a reset.
+                        drain(source).await;
                         return Ended::Lost(format!(
                             "more than {} bytes of frames were waiting to be handled",
                             self.pending_limit
@@ -679,6 +688,7 @@ impl LinkClient {
                         codec::MAX_FRAME_BYTES
                     ));
                     request_close(&mut close, FRAME_TOO_LARGE);
+                    drain(source).await;
                     return Ended::Lost(format!(
                         "the server sent a frame larger than {} bytes",
                         codec::MAX_FRAME_BYTES
@@ -758,9 +768,10 @@ impl FrameSender for LinkClient {
     /// Returns whether it was taken rather than failing, because the caller is usually a print
     /// worker reporting a job it has already printed. There is nothing useful for it to do about a
     /// closed socket, since the server settles what this agent no longer holds on the next
-    /// handshake. A frame that cannot go is still written to the local log, so an operator
-    /// comparing the panel against the printer during an outage can see which updates never left
-    /// the building.
+    /// handshake. A frame refused here is written to the local log, so an operator comparing the
+    /// panel against the printer during an outage can see which updates never left the building.
+    /// A frame held for a hello that never goes out is counted in the log when the link stops or
+    /// restarts, not named one by one.
     fn send(&self, frame: AgentFrame) -> bool {
         let kind = frame.type_name();
         // Checked before the frame is serialised, so a down link costs nothing more than the line.
@@ -780,8 +791,10 @@ impl FrameSender for LinkClient {
             return false;
         }
 
-        // Queued under the lock `stop` takes, so a frame is either in the queue before a stop
-        // begins, and goes out ahead of the close frame, or refused because the queue is gone.
+        // Queued under the lock `stop` takes, so a frame is in the queue before a stop begins, and
+        // goes out ahead of the close frame, or is refused because the queue is gone. While the
+        // hello is being built it is held for the hello instead, and a stop before the hello goes
+        // out drops it with the count logged.
         let queued = {
             let mut inner = self.lock();
             let Inner {
@@ -791,10 +804,10 @@ impl FrameSender for LinkClient {
             } = &mut *inner;
             match (outbound, handshake) {
                 (Some(outbound), _) => outbound.try_send(json),
-                // The hello is still being built. The frame waits for it, under the same limit
-                // the queue itself would apply.
+                // The hello is still being built. The frame waits for it, under the queue's
+                // limit less one largest frame, so the hello itself always fits ahead of them.
                 (None, Some(buffer)) => {
-                    if buffer.bytes + json.len() > MAX_OUTBOUND_BYTES {
+                    if buffer.bytes + json.len() > HANDSHAKE_BUFFER_BYTES {
                         Err(OutboundError::Full)
                     } else {
                         buffer.bytes += json.len();
@@ -812,7 +825,7 @@ impl FrameSender for LinkClient {
             }
             Err(OutboundError::Full) => {
                 logging::warn(&format!(
-                    "Could not send {kind}: {MAX_OUTBOUND_BYTES} bytes are already waiting for the network"
+                    "Could not send {kind}: the {MAX_OUTBOUND_BYTES} byte send queue has no room for it"
                 ));
                 false
             }
@@ -843,8 +856,21 @@ fn halt_locked(inner: &mut Inner, run: u64) -> bool {
     inner.state = LinkState::Stopped;
     inner.identity = None;
     inner.outbound = None;
-    inner.handshake = None;
+    drop_handshake(inner, "the link stopped");
     true
+}
+
+/// Clears the frames held for a hello that will never go out, saying how many were lost and why.
+fn drop_handshake(inner: &mut Inner, why: &str) {
+    let Some(buffer) = inner.handshake.take() else {
+        return;
+    };
+    let count = buffer.frames.len();
+    if count > 0 {
+        logging::warn(&format!(
+            "Dropped {count} frame(s) sent while the hello was being built: {why}."
+        ));
+    }
 }
 
 /// Written by hand so nothing about the credential can reach a log line.

@@ -29,7 +29,7 @@ async fn refuses_a_frame_that_would_pass_the_byte_limit() {
 }
 
 #[tokio::test]
-async fn a_few_large_frames_fill_the_queue_long_before_sixty_four() {
+async fn a_few_large_frames_fill_the_queue() {
     let (tx, mut rx) = outbound::channel(MAX_OUTBOUND_BYTES);
     let large = "y".repeat(1024 * 1024);
     for _ in 0..4 {

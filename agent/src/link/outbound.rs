@@ -1,10 +1,9 @@
 //! The queue between [`FrameSender::send`](super::FrameSender::send) and the socket writer.
 //!
 //! Bounded by the encoded bytes waiting rather than by how many frames wait. A frame count says
-//! nothing about memory: sixty-four maximum frames is 16 MiB while a thousand status reports is a
-//! few hundred kilobytes, and the bound exists to keep a stalled socket from growing this process
-//! without limit. Counting bytes keeps that guarantee and stops a burst of small frames from being
-//! refused while the queue is nearly empty.
+//! nothing about memory, because one frame can be a few bytes or 256 KiB, and the bound exists to
+//! keep a stalled socket from growing this process without limit. Counting bytes keeps that
+//! guarantee and stops a burst of small frames from being refused while the queue is nearly empty.
 //!
 //! Sending never waits. A frame that would pass the limit is refused and the caller decides what to
 //! do about it, which for the link is to log it and move on.

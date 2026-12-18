@@ -14,7 +14,9 @@
 //! begins printing.
 //!
 //! Locking: one mutex guards the pending jobs, the paused flag, the lifecycle and the job in
-//! flight, and one condition variable announces every change to them. Job transitions fire the
+//! flight, and one condition variable announces the changes someone waits for: a submission, a
+//! resume, a shutdown and the worker's exit. Pausing and clearing do not notify, because neither
+//! gives the worker anything to do. Job transitions fire the
 //! job's listener, so they always run with that mutex released. The port is never called with it
 //! held either, so a port that blocks for a write timeout cannot stall a submission.
 
@@ -35,9 +37,9 @@ const SHUTDOWN_WHILE_PRINTING: &str = "Shutdown while printing; outcome unknown"
 
 /// How long an idle worker waits before checking its state again.
 ///
-/// Every change a worker acts on also wakes it directly: a submission, a resume, a shutdown and
-/// the worker's own exit all notify the condition variable. This is only a backstop against a
-/// missed notification, so it is long enough that an idle queue costs nothing.
+/// Every change a worker acts on also wakes it directly: a submission, a resume and a shutdown
+/// all notify the condition variable. This is only a backstop against a missed notification, so
+/// it is long enough that an idle queue costs nothing.
 pub const IDLE_BACKSTOP: Duration = Duration::from_secs(5);
 
 /// A job the queue would not take.
@@ -369,8 +371,8 @@ impl fmt::Debug for PrintQueue {
 }
 
 impl Drop for PrintQueue {
-    /// A queue dropped without a shutdown would leave its worker polling forever and its jobs
-    /// queued forever, so it is shut down with no grace.
+    /// A queue dropped without a shutdown would leave its worker running and its jobs queued
+    /// forever, so it is shut down with no grace.
     fn drop(&mut self) {
         self.shutdown(Duration::ZERO);
     }

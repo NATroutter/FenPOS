@@ -142,12 +142,12 @@ const MAX_LINE_VALUES: usize = object_values(3)
 
 /// Values in a `job.dispatch` at every limit: the envelope, the job's four members and a full
 /// array of full lines.
-const MAX_DISPATCH_VALUES: usize =
+pub const MAX_DISPATCH_VALUES: usize =
     object_values(2) + object_values(4) + array_values(MAX_LINES) + MAX_LINES * MAX_LINE_VALUES;
 
 /// Values in a `config.sync` at every limit: the envelope, a full array of devices, a full array of
 /// rasters and both settings objects.
-const MAX_CONFIG_VALUES: usize = object_values(5)
+pub const MAX_CONFIG_VALUES: usize = object_values(5)
     + array_values(MAX_DEVICES)
     + MAX_DEVICES * object_values(DEVICE_FIELDS)
     + array_values(MAX_SYNCED_RASTERS)
