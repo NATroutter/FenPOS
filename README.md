@@ -104,6 +104,9 @@ the panel under **Agents**.
 **[`compose.agent.yaml`](compose.agent.yaml)**: set `FENPOS_SERVER` and `FENPOS_PAIR_CODE`, and
 map your printer under `devices:`.
 
+A USB printer-class device appears as `/dev/usb/lp0` and is mapped under `devices:` the same
+way as a serial port. It also needs the `lp` group (`gid 7` on Debian) under `group_add`.
+
 The container runs as uid 10001 and its directories are bind mounts, so they keep whatever
 owner the host gives them. Create them and hand them over first, or the agent cannot open its
 store and refuses to start:
@@ -237,8 +240,10 @@ harmless, since codes are single-use and consumed when redeemed.
 `docker attach <container>` and leave it with Ctrl-P, then Ctrl-Q. Ctrl-C at the prompt only
 clears the line, so it does not stop the agent.
 
-Once paired, add a printer under **Devices** (the serial port is chosen from a list the agent
-scans, not typed) and print a test page from its card.
+Once paired, add a printer under **Devices** and print a test page from its card. The port is
+usually picked from a list of the serial ports and USB printer ports the agent scans, though
+it can also be typed. Picking a port sets the printer's connection to **Serial** or **USB
+printer**. A USB printer needs no baud rate, parity, flow control, data bits or stop bits.
 
 ---
 

@@ -60,7 +60,10 @@ fn help_lists_every_command_sorted_and_aligned() {
             "Write raw hex bytes to a device, bypassing validation",
         ),
         ("resume", "Resume a paused device"),
-        ("scan", "List serial ports visible to the system"),
+        (
+            "scan",
+            "List serial and USB printer ports visible to the system",
+        ),
         ("status", "Show uptime, pairing, devices and job totals"),
         ("stop", "Drain in-flight jobs and shut down"),
         ("test", "Print a page exercising width, styles and codepage"),
@@ -340,7 +343,7 @@ fn scan_prints_the_port_table() {
 fn scan_with_no_ports_says_so() {
     let harness = ConsoleHarness::start_with("scan-none", Vec::new(), &[]);
 
-    assert_eq!(harness.run("scan"), ["No serial ports found."]);
+    assert_eq!(harness.run("scan"), ["No printer ports found."]);
 }
 
 #[test]

@@ -41,5 +41,11 @@ docker run -d -it --restart unless-stopped --name fenpos-agent \
   ghcr.io/natroutter/fenpos-agent:local
 ```
 
+A USB printer-class device appears as `/dev/usb/lp0` and needs the `lp` group (gid 7 on Debian) instead of the serial one:
+
+```sh
+  --device /dev/usb/lp0 --group-add 7 \
+```
+
 `-it` gives the agent a terminal for its console. Reach it with `docker attach fenpos-agent` and
 leave with Ctrl-P, then Ctrl-Q. Ctrl-C at the prompt only clears the line.

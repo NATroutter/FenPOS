@@ -1,4 +1,4 @@
-//! Lists the serial ports the operating system currently reports.
+//! Lists the serial and USB printer ports the operating system currently reports.
 //!
 //! The first thing to run when a printer will not connect: it answers whether the device is
 //! visible at all, and under what name, which is usually the whole problem.
@@ -46,13 +46,13 @@ impl Command for Scan {
     }
 
     fn description(&self) -> &str {
-        "List serial ports visible to the system"
+        "List serial and USB printer ports visible to the system"
     }
 
     fn run(&self, _args: &[&str], agent: &Agent, out: &ConsoleOutput) -> Result<(), String> {
         let ports = agent.ports().list();
         if ports.is_empty() {
-            out.println("No serial ports found.");
+            out.println("No printer ports found.");
             return Ok(());
         }
 

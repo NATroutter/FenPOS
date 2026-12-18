@@ -22,9 +22,11 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { applyScannedPort, CONNECTION_LABELS, usesSerialSettings } from "@/lib/devices/connection";
 import {
 	Codepage,
 	type Codepage as CodepageValue,
+	Connection,
 	type Connection as ConnectionValue,
 	FlowControl,
 	type FlowControl as FlowControlValue,
@@ -107,11 +109,12 @@ export const EMPTY_DEVICE: DeviceFormValues = {
 /**
  * Adds or edits one printer.
  *
- * **The port is chosen from a list the agent produced, not typed.** The operator configuring a
+ * **The port is best picked from the list the agent produced.** The operator configuring a
  * printer is usually not sitting at the machine it is plugged into, and a mistyped port name
  * fails as a device that simply never connects — indistinguishable from broken hardware, and
  * diagnosed nowhere near the typo. Typing one is still possible for a port that is not plugged
- * in yet, but the list is what the dialog leads with.
+ * in yet, but the list is what the dialog leads with. Picking from it also sets the connection
+ * type, since the agent knows whether a port is a serial line or a USB printer.
  *
  * **This dialog holds two separately-granted things**, so it can open as either or both. Settings
  * need `devices:update` (or `devices:create`, when there is no printer yet); overrides need
@@ -151,6 +154,8 @@ export function DeviceDialog({
 	const [scanError, setScanError] = useState<string | null>(null);
 	const [scanning, startScan] = useTransition();
 	const [saving, startSave] = useTransition();
+
+	const serialSettings = usesSerialSettings(values.connection);
 
 	const set = <K extends keyof DeviceFormValues>(key: K, value: DeviceFormValues[K]): void => {
 		setValues((current) => ({ ...current, [key]: value }));
@@ -212,7 +217,7 @@ export function DeviceDialog({
 					<DialogDescription>
 						On <span className="font-mono">{agentName}</span>.{" "}
 						{canEditSettings
-							? "Serial settings must match what the printer expects; its manual or a label on the back usually says."
+							? "Pick the port the agent found. A serial printer's settings must match what it expects, and its manual or a label on the back usually says. A USB printer needs no serial settings."
 							: `What this printer resolves a variable to, in place of the install-wide value.`}
 					</DialogDescription>
 				</DialogHeader>
@@ -238,13 +243,13 @@ export function DeviceDialog({
 								</Field>
 
 								<Field>
-									<FieldLabel htmlFor="device-port">Serial port</FieldLabel>
+									<FieldLabel htmlFor="device-port">Port</FieldLabel>
 									<div className="flex gap-2">
 										<Input
 											id="device-port"
 											value={values.port}
 											disabled={saving}
-											placeholder="COM3 or /dev/ttyUSB0"
+											placeholder="COM3, /dev/ttyUSB0 or usb/lp0"
 											className="font-mono"
 											onChange={(event) => set("port", event.target.value)}
 										/>
@@ -281,15 +286,20 @@ export function DeviceDialog({
 													size="sm"
 													className="h-7 font-mono text-[11.5px]"
 													disabled={saving}
-													onClick={() => set("port", port.name)}
+													onClick={() => setValues((current) => applyScannedPort(current, port))}
 													title={`${port.description}${port.serialNumber ? ` · ${port.serialNumber}` : ""}`}
 												>
 													{port.name}
+													<span className="font-sans text-[10.5px] opacity-60">
+														{CONNECTION_LABELS[port.connection]}
+													</span>
 												</Button>
 											))}
 										</div>
 									) : ports ? (
-										<FieldDescription>{agentName} reports no serial ports. Is the printer plugged in?</FieldDescription>
+										<FieldDescription>
+											{agentName} reports no printer ports. Is the printer plugged in?
+										</FieldDescription>
 									) : (
 										<FieldDescription>Listing ports on {agentName}…</FieldDescription>
 									)}
@@ -297,12 +307,22 @@ export function DeviceDialog({
 
 								<div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
 									<Choice
-										label="Baud rate"
-										value={String(values.baudRate)}
-										options={BAUD_RATES.map((rate) => String(rate))}
+										label="Connection"
+										value={values.connection}
+										options={[...Connection.values]}
+										labels={CONNECTION_LABELS}
 										disabled={saving}
-										onChange={(next) => set("baudRate", Number(next))}
+										onChange={(next) => set("connection", next as ConnectionValue)}
 									/>
+									{serialSettings ? (
+										<Choice
+											label="Baud rate"
+											value={String(values.baudRate)}
+											options={BAUD_RATES.map((rate) => String(rate))}
+											disabled={saving}
+											onChange={(next) => set("baudRate", Number(next))}
+										/>
+									) : null}
 									<Choice
 										label="Columns"
 										value={String(values.columns)}
@@ -318,34 +338,38 @@ export function DeviceDialog({
 										disabled={saving}
 										onChange={(next) => set("codepage", next as CodepageValue)}
 									/>
-									<Choice
-										label="Parity"
-										value={values.parity}
-										options={[...Parity.values]}
-										disabled={saving}
-										onChange={(next) => set("parity", next as ParityValue)}
-									/>
-									<Choice
-										label="Flow control"
-										value={values.flowControl}
-										options={[...FlowControl.values]}
-										disabled={saving}
-										onChange={(next) => set("flowControl", next as FlowControlValue)}
-									/>
-									<Choice
-										label="Data bits"
-										value={String(values.dataBits)}
-										options={["5", "6", "7", "8"]}
-										disabled={saving}
-										onChange={(next) => set("dataBits", Number(next))}
-									/>
-									<Choice
-										label="Stop bits"
-										value={String(values.stopBits)}
-										options={["1", "2"]}
-										disabled={saving}
-										onChange={(next) => set("stopBits", Number(next))}
-									/>
+									{serialSettings ? (
+										<>
+											<Choice
+												label="Parity"
+												value={values.parity}
+												options={[...Parity.values]}
+												disabled={saving}
+												onChange={(next) => set("parity", next as ParityValue)}
+											/>
+											<Choice
+												label="Flow control"
+												value={values.flowControl}
+												options={[...FlowControl.values]}
+												disabled={saving}
+												onChange={(next) => set("flowControl", next as FlowControlValue)}
+											/>
+											<Choice
+												label="Data bits"
+												value={String(values.dataBits)}
+												options={["5", "6", "7", "8"]}
+												disabled={saving}
+												onChange={(next) => set("dataBits", Number(next))}
+											/>
+											<Choice
+												label="Stop bits"
+												value={String(values.stopBits)}
+												options={["1", "2"]}
+												disabled={saving}
+												onChange={(next) => set("stopBits", Number(next))}
+											/>
+										</>
+									) : null}
 									<Choice
 										label="Line ending"
 										value={values.defaultLinefeed}
@@ -447,6 +471,7 @@ function Choice({
 	label,
 	value,
 	options,
+	labels,
 	disabled,
 	onChange,
 	description,
@@ -454,6 +479,8 @@ function Choice({
 	label: string;
 	value: string;
 	options: string[];
+	/** Text to show for an option instead of its raw value. */
+	labels?: Record<string, string>;
 	disabled: boolean;
 	onChange: (value: string) => void;
 	description?: string;
@@ -462,6 +489,7 @@ function Choice({
 		<Field>
 			<FieldLabel>{label}</FieldLabel>
 			<Select
+				items={labels}
 				value={value}
 				disabled={disabled}
 				onValueChange={(next) => {
@@ -476,7 +504,7 @@ function Choice({
 				<SelectContent>
 					{options.map((option) => (
 						<SelectItem key={option} value={option} className="font-mono">
-							{option}
+							{labels?.[option] ?? option}
 						</SelectItem>
 					))}
 				</SelectContent>
