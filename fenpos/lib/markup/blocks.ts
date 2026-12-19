@@ -178,7 +178,7 @@ const BARCODE_MODULE_WIDTH_DOTS = 2;
  * setting (ESC/POS's `GS h`). 100 dots is the ESC/POS default, `ceil(100 / 30)` = 4
  * printed lines, the agent feeding the paper on to the fourth.
  */
-const BARCODE_HEIGHT_DOTS = 100;
+export const BARCODE_HEIGHT_DOTS = 100;
 
 /**
  * Measures the printed size of a symbol.

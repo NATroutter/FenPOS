@@ -126,8 +126,8 @@ const SNIPPET_GROUPS: { group: string; snippets: Snippet[] }[] = [
 	{
 		group: "Cutting",
 		snippets: [
-			{ label: "Full cut", bytes: "1D 56 00", mnemonic: "GS V 0" },
-			{ label: "Partial cut", bytes: "1D 56 01", mnemonic: "GS V 1" },
+			{ label: "Full cut in place", bytes: "1D 56 00", mnemonic: "GS V 0" },
+			{ label: "Partial cut in place", bytes: "1D 56 01", mnemonic: "GS V 1" },
 			{ label: "Feed then partial cut", bytes: "1D 56 42 03", mnemonic: "GS V 66 3" },
 		],
 	},

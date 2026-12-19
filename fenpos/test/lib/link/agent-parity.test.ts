@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { IMAGE_LIMITS, JOB_LIMITS, MAX_FRAME_BYTES, MAX_OUTSTANDING_JOBS, WIRE_LIMITS } from "@/lib/link/protocol";
-import { LINE_PITCH_DOTS } from "@/lib/markup/blocks";
+import { BARCODE_HEIGHT_DOTS, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 
 /**
  * The agent restates every bound on this protocol, because a receiver that trusts the sender's
@@ -109,5 +109,10 @@ const ESCPOS = fileURLToPath(new URL("../../../../agent/src/encoding/escpos.rs",
 describe("the agent's line pitch matches this server's", () => {
 	it("LINE_PITCH_DOTS", () => {
 		expect(agentBound("LINE_PITCH_DOTS", ESCPOS)).toBe(LINE_PITCH_DOTS);
+	});
+
+	/** The agent feeds a barcode on from the height it set, and this server charges the same height. */
+	it("BARCODE_HEIGHT_DOTS", () => {
+		expect(agentBound("BARCODE_HEIGHT_DOTS", ESCPOS)).toBe(BARCODE_HEIGHT_DOTS);
 	});
 });
