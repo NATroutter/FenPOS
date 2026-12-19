@@ -55,8 +55,23 @@ export class SymbolEncodeError extends Error {
  */
 const BWIPP_REFUSAL = /^bwipp\.\w+#\d+:\s*/;
 
-/** Height of one printed line at the default font (Font A). */
+/**
+ * Height of the default font's glyph cell (Font A), in dots.
+ *
+ * The size of a character, not the paper a line takes: use it wherever a glyph, a rule or a bar is
+ * drawn one text line tall. Converting dots into lines of paper is {@link LINE_PITCH_DOTS}'s job.
+ */
 export const LINE_HEIGHT_DOTS = 24;
+
+/**
+ * Dots the paper advances for one printed line: the glyph cell and the spacing below it.
+ *
+ * The agent sets this pitch with `ESC 3` and feeds every raster and barcode on to the next multiple
+ * of it, so a block H dots tall takes `ceil(H / LINE_PITCH_DOTS)` whole lines of paper. The line
+ * budget charges by it and the preview draws by it. The agent states the same figure as
+ * `LINE_PITCH_DOTS` in `agent/src/encoding/escpos.rs`.
+ */
+export const LINE_PITCH_DOTS = 30;
 
 /** Dots per printer column at the default font. */
 const DOTS_PER_COLUMN = 12;
@@ -157,8 +172,8 @@ const BARCODE_MODULE_WIDTH_DOTS = 2;
  * Printed height of a linear barcode, fixed regardless of symbology or content.
  *
  * Unlike a QR code or PDF417, a 1D barcode's height carries no data — it is purely a device
- * setting (ESC/POS's `GS h`). 100 dots is the ESC/POS default, `ceil(100 / 24)` = 5
- * printed lines.
+ * setting (ESC/POS's `GS h`). 100 dots is the ESC/POS default, `ceil(100 / 30)` = 4
+ * printed lines, the agent feeding the paper on to the fourth.
  */
 const BARCODE_HEIGHT_DOTS = 100;
 
@@ -246,7 +261,7 @@ function toGeometry(widthDots: number, heightDots: number): SymbolGeometry {
 	return {
 		widthDots,
 		heightDots,
-		heightLines: Math.ceil(heightDots / LINE_HEIGHT_DOTS),
+		heightLines: Math.ceil(heightDots / LINE_PITCH_DOTS),
 	};
 }
 

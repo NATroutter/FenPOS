@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rasterToPngDataUrl } from "@/lib/assets/preview";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { dotWidth, LINE_HEIGHT_DOTS, type SymbolSpec, symbolGeometry, symbolSvg } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolGeometry, symbolSvg } from "@/lib/markup/blocks";
 import { imageGeometry, printedWidthDots } from "@/lib/markup/images";
 
 /**
@@ -55,6 +55,9 @@ const { createAsset, rasterFor } = await import("@/lib/assets/asset-service");
 const { createVariable } = await import("@/lib/variables/variable-service");
 
 const QR_CONTENT = "https://cafe.example/o/123";
+
+/** Where a PNG's IHDR chunk keeps the image's height: after the signature, chunk header and width. */
+const PNG_HEIGHT_OFFSET = 20;
 
 /** The width of the printer these previews are compiled against. */
 const COLUMNS = 32;
@@ -109,8 +112,8 @@ async function dithered(widthPercent: number, columns: number) {
 		kind: "IMAGE",
 		ref: ASSET,
 		png: await rasterToPngDataUrl(raster),
-		heightLines: Math.ceil(raster.heightDots / LINE_HEIGHT_DOTS),
-		inkedLines: raster.heightDots / LINE_HEIGHT_DOTS,
+		heightLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS),
+		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / dotWidth(columns),
 	};
 }
@@ -256,12 +259,15 @@ describe("preview", () => {
 
 		expect(half.errors).toEqual([]);
 		expect(half.lines?.[0].blocks).toEqual([await dithered(50, COLUMNS)]);
-		// 128x40 at half of 384 dots is 192x60 — two and a half lines of dots, charged as three.
-		// Both figures travel: the block occupies the paper it was charged, and the picture inside
-		// it covers only the dots it really inks. Drawn at the charged height it would be a fifth
-		// taller than it prints.
+		// 128x40 at half of 384 dots is 192x60, two whole lines of 30 dots.
 		expect(half.lines?.[0].blocks[0].widthFraction).toBe(0.5);
-		expect(half.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 2.5, heightLines: 3 });
+		expect(half.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 2, heightLines: 2 });
+
+		// At a third it is 127x40, a line and a third of dots, charged as two. Both figures travel:
+		// the block occupies the paper it was charged, and the picture inside it covers only the dots
+		// it really inks. Drawn at the charged height it would be half again taller than it prints.
+		const third = await preview(deviceId, `<image width=33>${ASSET}</image>`);
+		expect(third.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 40 / 30, heightLines: 2 });
 	});
 
 	it("dithers an image again for the paper it is being previewed on", async () => {
@@ -299,6 +305,11 @@ describe("preview", () => {
 		// which is never more than that — the same relationship an image's own block carries.
 		expect(block.inkedLines).toBeGreaterThan(0);
 		expect(block.inkedLines).toBeLessThanOrEqual(block.heightLines);
+		// Measured in lines of paper: the PNG is one pixel per dot, so its height over the pitch is
+		// the share of the block the dots cover, and the rest of the block is the feed the agent adds.
+		const heightDots = Buffer.from(block.png.split(",")[1], "base64").readUInt32BE(PNG_HEIGHT_OFFSET);
+		expect(block.inkedLines).toBe(heightDots / LINE_PITCH_DOTS);
+		expect(block.heightLines).toBe(Math.ceil(heightDots / LINE_PITCH_DOTS));
 	});
 
 	it("fetches a URL image through the guarded fetch, and shows what came back", async () => {

@@ -78,7 +78,8 @@ describe("bar and line charts", () => {
 			context,
 		);
 
-		expect(raster.heightDots).toBe(6 * 24);
+		// Six lines of paper, at the pitch the printer advances a line by.
+		expect(raster.heightDots).toBe(6 * 30);
 	});
 });
 

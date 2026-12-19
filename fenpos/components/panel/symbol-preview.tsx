@@ -35,8 +35,8 @@ function describeSymbol(spec: SymbolSpec): string {
  * One symbol, drawn the size it will print.
  *
  * **Each side of the block is measured in the unit the paper measures that side in.** The sheet is a
- * grid of characters and its two dot scales do not agree: a column is 12 dots wide and a line is 24
- * dots tall, but on screen a character is not half as wide as a line is tall. So the block is as
+ * grid of characters and its two dot scales do not agree: a column is 12 dots wide and a line is 30
+ * dots of paper, but on screen a character's width and a line's height are not in that ratio. So the block is as
  * tall as the lines the symbol was charged — a receipt that will not fit still looks like one that
  * will not fit — and as wide as the symbol's share of the paper's printable width, which is what
  * answers "does this fit across my 32 columns". Taking both from one scale would answer one of those

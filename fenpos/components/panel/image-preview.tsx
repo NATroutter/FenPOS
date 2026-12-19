@@ -19,8 +19,8 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  * One image, drawn the size it will print.
  *
  * **Each side is measured in the unit the paper measures that side in.** The sheet is a grid of
- * characters whose two dot scales do not agree — a column is 12 dots wide and a line is 24 dots
- * tall, and on screen a character is not half as wide as a line is tall — so the width is the
+ * characters whose two dot scales do not agree — a column is 12 dots wide and a line is 30 dots of
+ * paper, and on screen a character's width and a line's height are not in that ratio — so the width is the
  * image's share of the paper's *printable width*, which is what answers "does this fit across my 32
  * columns", and the height is the lines its dots really cover. Taking both from one scale is what
  * drew symbols half again too wide before `SymbolPreview` was made to stop doing it.

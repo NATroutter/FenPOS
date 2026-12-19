@@ -202,7 +202,8 @@ export type Directive =
 	 *
 	 * `heightLines` is what it costs the line budget, rounded up from the raster's own height because
 	 * paper advances by whole lines. It is a compile-time figure like every other one here and does not
-	 * travel: the agent is handed a raster and prints exactly the dots it was given.
+	 * travel: the agent is handed a raster, prints exactly the dots it was given and feeds the paper
+	 * on to the next whole line of `LINE_PITCH_DOTS`.
 	 */
 	| { kind: "RASTER"; raster: ImageRaster; heightLines: number };
 

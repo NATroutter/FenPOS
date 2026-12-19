@@ -9,7 +9,7 @@ import {
 	type Line as WireLine,
 	type Span as WireSpan,
 } from "@/lib/link/protocol";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 import { validateCharset } from "@/lib/markup/charset";
 import type { Document, ParseOptions } from "@/lib/markup/document";
 import { MARKUP_ERRORS, MarkupError, UnsupportedCharacterError } from "@/lib/markup/errors";
@@ -295,7 +295,7 @@ export function layOut(request: PrintRequest, settings: CompileSettings, limits:
 					wrap: null,
 					spans: [],
 					fills: [],
-					directives: [{ kind: "RASTER", raster, heightLines: Math.ceil(raster.heightDots / LINE_HEIGHT_DOTS) }],
+					directives: [{ kind: "RASTER", raster, heightLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS) }],
 				});
 				continue;
 			}

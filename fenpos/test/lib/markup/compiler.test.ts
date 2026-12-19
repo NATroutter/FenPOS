@@ -434,7 +434,7 @@ describe("block line budget", () => {
 	 * Two images as the pre-pass resolves them, one stored and one remote.
 	 *
 	 * Ten columns is 120 dots, so the portrait logo is exactly the paper's width and twice its
-	 * height — ten lines of 24 dots — and halving its width halves the paper it costs. Sizes chosen
+	 * height — eight lines of 30 dots — and halving its width halves the paper it costs. Sizes chosen
 	 * to divide evenly so the expected line counts below can be checked by eye rather than
 	 * recomputed by the same arithmetic they are meant to be testing.
 	 */
@@ -565,10 +565,10 @@ describe("block line budget", () => {
 	});
 
 	it("charges an image the paper its dots will cover", () => {
-		// 120 dots wide, so 240 dots tall, which is ten lines of 24.
+		// 120 dots wide, so 240 dots tall, which is eight lines of 30.
 		expect(
 			countOutputLines({ data: "<image>logo</image>", linefeed: "LF", variables: {} }, SETTINGS, BUDGET_LIMITS),
-		).toBe(10);
+		).toBe(8);
 	});
 
 	it("charges a half-width image half the paper", () => {
@@ -578,18 +578,18 @@ describe("block line budget", () => {
 				SETTINGS,
 				BUDGET_LIMITS,
 			),
-		).toBe(5);
+		).toBe(4);
 	});
 
 	it("charges a URL image from its own dimensions, the same as a stored one", () => {
-		// Landscape, so at full width it is half as tall as the paper is wide: 60 dots, three lines.
+		// Landscape, so at full width it is half as tall as the paper is wide: 60 dots, two lines.
 		expect(
 			countOutputLines(
 				{ data: "<image>https://x.test/l.png?v=2</image>", linefeed: "LF", variables: {} },
 				SETTINGS,
 				BUDGET_LIMITS,
 			),
-		).toBe(3);
+		).toBe(2);
 	});
 
 	it("refuses a job whose images do not fit, the same as one whose text does not", () => {
@@ -597,7 +597,7 @@ describe("block line budget", () => {
 			...DEFAULT_LIMITS,
 			maxLineChars: 40,
 			maxTotalChars: 100,
-			maxOutputLines: 9,
+			maxOutputLines: 7,
 		};
 		const request = readRequest({ data: "<image>logo</image>", linefeed: "LF" }, SETTINGS, MAX_VARIABLE_VALUE_CHARS);
 
@@ -978,7 +978,7 @@ describe("a document in one string", () => {
 
 	it("charges a table by its height in lines", () => {
 		const source = "<table>\n<row><cell>a</cell></row>\n<row><cell>b</cell></row>\n</table>";
-		expect(countOutputLines(request(source), settingsWith({}), LIMITS)).toBe(Math.ceil((2 * 36 + 3) / 24));
+		expect(countOutputLines(request(source), settingsWith({}), LIMITS)).toBe(Math.ceil((2 * 36 + 3) / 30));
 	});
 
 	it("reports a table width error with the cell's line and column", () => {

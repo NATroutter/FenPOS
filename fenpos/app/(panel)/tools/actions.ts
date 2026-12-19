@@ -11,7 +11,7 @@ import { submitJob } from "@/lib/jobs/dispatch";
 import { compilePreviewWithContext, faultOf } from "@/lib/jobs/preview";
 import { sendRawWrite } from "@/lib/link/commands";
 import { logger } from "@/lib/logger";
-import { dotWidth, LINE_HEIGHT_DOTS, type SymbolSpec, symbolSvg } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolSvg } from "@/lib/markup/blocks";
 import { type CompileSettings, layOut } from "@/lib/markup/compiler";
 import { imageGeometry } from "@/lib/markup/images";
 import type { Directive, Line as ModelLine } from "@/lib/markup/model";
@@ -82,7 +82,7 @@ export interface PreviewImage extends DrawnBlock {
 	 * Lines of paper the dots really cover, before the budget rounded them up to a whole one.
 	 *
 	 * Separate from {@link DrawnBlock.heightLines} because for an image the two routinely differ and
-	 * the difference is visible: a logo 60 dots tall inks two and a half lines and is charged three,
+	 * the difference is visible: a logo 75 dots tall inks two and a half lines and is charged three,
 	 * so drawing it at the charged height would stretch it by a fifth. The block occupies what it
 	 * was charged; the picture inside it covers only what it inks.
 	 */
@@ -331,7 +331,7 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
 				kind: "RASTER",
 				png: await rasterToPngDataUrl(directive.raster),
 				heightLines: directive.heightLines,
-				inkedLines: directive.raster.heightDots / LINE_HEIGHT_DOTS,
+				inkedLines: directive.raster.heightDots / LINE_PITCH_DOTS,
 				widthFraction: 1,
 			});
 		}
@@ -379,7 +379,7 @@ async function drawnImage(ref: string, widthPercent: number, settings: CompileSe
 		// The raster's own height rather than the geometry's, though `images.test.ts` pins them to
 		// each other against jimp's resize: if they ever came apart, drawing the dots that exist is
 		// what would make it visible instead of quietly squashing them into what was charged.
-		inkedLines: raster.heightDots / LINE_HEIGHT_DOTS,
+		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / dotWidth(settings.columns),
 	};
 }

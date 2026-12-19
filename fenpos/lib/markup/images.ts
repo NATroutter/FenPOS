@@ -1,5 +1,5 @@
 import type { ImageRaster } from "@/lib/assets/dither";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 
 /**
  * How much paper an `<image>` costs, and what the compiler has to be told to work it out.
@@ -123,5 +123,5 @@ export function imageGeometry(source: ImageSource, widthPercent: number, columns
 	// At least one dot down as well as across, for the same reason.
 	const heightDots = Math.max(1, Math.round((source.height * widthDots) / source.width));
 
-	return { widthDots, heightDots, heightLines: Math.ceil(heightDots / LINE_HEIGHT_DOTS) };
+	return { widthDots, heightDots, heightLines: Math.ceil(heightDots / LINE_PITCH_DOTS) };
 }

@@ -32,7 +32,7 @@ describe("imageGeometry", () => {
 		expect(imageGeometry(LOGO, 100, PAPER_COLUMNS)).toEqual({
 			widthDots: 384,
 			heightDots: 120,
-			heightLines: 5,
+			heightLines: 4,
 		});
 	});
 
@@ -40,13 +40,13 @@ describe("imageGeometry", () => {
 		expect(imageGeometry(LOGO, 50, PAPER_COLUMNS)).toEqual({
 			widthDots: 192,
 			heightDots: 60,
-			heightLines: 3,
+			heightLines: 2,
 		});
 	});
 
 	it("charges whole lines, because paper only advances by whole lines", () => {
-		// 60 dots is two and a half lines of 24, and half a line of paper cannot be fed back.
-		expect(imageGeometry(LOGO, 50, PAPER_COLUMNS).heightLines).toBe(3);
+		// 40 dots is a line and a third of 30, and the agent feeds the rest of the second line.
+		expect(imageGeometry(LOGO, 33, PAPER_COLUMNS)).toMatchObject({ heightDots: 40, heightLines: 2 });
 	});
 
 	it("scales with the paper, so the same markup fits both widths", () => {
