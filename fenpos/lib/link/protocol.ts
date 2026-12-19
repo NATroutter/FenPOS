@@ -294,6 +294,21 @@ const isAscii = (content: string): boolean => {
 const ASCII_MESSAGE =
 	"content must be ASCII; a wider character makes the symbol's declared length disagree with its bytes";
 
+/**
+ * The room a job asks for around a block, in dots, which the agent restates in `FrameCodec`.
+ *
+ * The feeds go out as `ESC J`, which carries one byte. The insets narrow the print area with
+ * `GS L` and `GS W` while the block prints, and are bounded to the widest raster. Every field is
+ * optional: an older agent reads the directive without them, and a newer agent reading none of
+ * them feeds an image or a barcode on to the next whole line as before.
+ */
+const spacingFields = {
+	feedBefore: z.number().int().min(0).max(255).optional(),
+	feedAfter: z.number().int().min(0).max(255).optional(),
+	insetLeft: z.number().int().min(0).max(IMAGE_LIMITS.maxWidthDots).optional(),
+	insetRight: z.number().int().min(0).max(IMAGE_LIMITS.maxWidthDots).optional(),
+};
+
 /** A printer action that is not text. */
 export const directiveSchema = z
 	.discriminatedUnion("type", [
@@ -309,11 +324,13 @@ export const directiveSchema = z
 			type: z.literal("QR"),
 			content: z.string().min(1).max(WIRE_LIMITS.maxQrChars).refine(isAscii, ASCII_MESSAGE),
 			size: z.number().int().min(1).max(16),
+			...spacingFields,
 		}),
 		z.object({
 			type: z.literal("BARCODE"),
 			system: BarcodeSystem.schema,
 			content: z.string().min(1).max(WIRE_LIMITS.maxBarcodeChars),
+			...spacingFields,
 		}),
 		/**
 		 * `columns` is the symbol's data-column count, and it is the one piece of measured geometry on
@@ -332,9 +349,10 @@ export const directiveSchema = z
 			content: z.string().min(1).max(WIRE_LIMITS.maxPdf417Chars).refine(isAscii, ASCII_MESSAGE),
 			errorLevel: z.number().int().min(0).max(8),
 			columns: z.number().int().min(1).max(30),
+			...spacingFields,
 		}),
 		z.object({ type: z.literal("DRAWER"), pin: z.union([z.literal(2), z.literal(5)]) }),
-		z.object({ type: z.literal("IMAGE"), source: imageSourceSchema }),
+		z.object({ type: z.literal("IMAGE"), source: imageSourceSchema, ...spacingFields }),
 	])
 	.refine(
 		(directive) =>
