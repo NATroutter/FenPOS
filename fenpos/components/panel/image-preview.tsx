@@ -19,20 +19,20 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  * One image, drawn the size it will print.
  *
  * **Each side is measured in the unit the paper measures that side in.** The sheet is a grid of
- * characters whose two dot scales do not agree — a column is 12 dots wide and a line is 30 dots of
- * paper, and on screen a character's width and a line's height are not in that ratio — so the width is the
- * image's share of the paper's *printable width*, which is what answers "does this fit across my 32
- * columns", and the height is the lines its dots really cover. Taking both from one scale is what
- * drew symbols half again too wide before `SymbolPreview` was made to stop doing it.
+ * characters, a column 12 dots wide and a line 30 dots of paper, and on screen those two scales
+ * differ by about 3% (a monospace character is about 0.6 of the type size, a row 1.45 of it).
+ * So the width is the image's share of the paper's *printable width*, which is what answers "does
+ * this fit across my 32 columns", and the height is the lines its dots really cover. Taking both
+ * from one scale is what drew symbols half again too wide before `SymbolPreview` was made to stop
+ * doing it.
  *
  * The block around it is as tall as the lines the budget charged, which is a whole line more than
  * the dots cover whenever the two do not divide. That leftover is real: it is paper the receipt
  * paid for and the image does not ink.
  *
- * The picture is therefore drawn to both figures rather than fitted inside them. It is stretched by
- * whatever the two scales differ by — the same stretch every line of text on this sheet already
- * has — because an image's job on a receipt is to occupy the paper it occupies, and a scanner is
- * not going to read it.
+ * The picture is therefore drawn to both figures rather than fitted inside them. That stretches it
+ * by the same 3% or so every line of text on this sheet already has, which is too little to see,
+ * and an image's job on a receipt is to occupy the paper it occupies.
  */
 export function ImagePreview({
 	reference,

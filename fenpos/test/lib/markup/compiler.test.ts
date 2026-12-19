@@ -434,7 +434,7 @@ describe("block line budget", () => {
 	 * Two images as the pre-pass resolves them, one stored and one remote.
 	 *
 	 * Ten columns is 120 dots, so the portrait logo is exactly the paper's width and twice its
-	 * height — eight lines of 30 dots — and halving its width halves the paper it costs. Sizes chosen
+	 * height (eight lines of 30 dots), and halving its width halves the paper it costs. Sizes chosen
 	 * to divide evenly so the expected line counts below can be checked by eye rather than
 	 * recomputed by the same arithmetic they are meant to be testing.
 	 */

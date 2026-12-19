@@ -23,6 +23,9 @@ const LF: u8 = 0x0A;
 /// differs between models. Every raster and barcode is fed on to the next multiple of it, so a
 /// block takes whole lines of paper the way the server charges it and the preview draws it. The
 /// server states the same figure as `LINE_PITCH_DOTS` in `fenpos/lib/markup/blocks.ts`.
+///
+/// `ESC 3` and `ESC J` count in the printer's vertical motion unit, and 30 assumes that unit is
+/// one dot, as it is on 203 dpi printers.
 pub const LINE_PITCH_DOTS: u8 = 30;
 
 /// Height of every barcode, set with `GS h` before it prints.

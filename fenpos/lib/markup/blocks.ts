@@ -70,6 +70,9 @@ export const LINE_HEIGHT_DOTS = 24;
  * of it, so a block H dots tall takes `ceil(H / LINE_PITCH_DOTS)` whole lines of paper. The line
  * budget charges by it and the preview draws by it. The agent states the same figure as
  * `LINE_PITCH_DOTS` in `agent/src/encoding/escpos.rs`.
+ *
+ * `ESC 3` and `ESC J` count in the printer's vertical motion unit, and 30 assumes that unit is one
+ * dot, as it is on 203 dpi printers.
  */
 export const LINE_PITCH_DOTS = 30;
 
