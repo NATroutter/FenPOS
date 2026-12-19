@@ -146,12 +146,16 @@ impl Renderer {
         align: Align,
     ) -> Result<(), SymbolEncodingError> {
         match directive {
+            // Function B, `GS V 65 0` or `GS V 66 0`. The blade sits a few lines above the print
+            // head, so a cut where the paper stands would leave the last printed lines below it
+            // for the next receipt. Function B feeds them past the blade first, which makes a feed
+            // written before the cut the blank paper under the receipt's last line.
             Directive::Cut(mode) => {
                 let m = match mode {
-                    CutMode::Full => 0x30,
-                    CutMode::Partial => 0x31,
+                    CutMode::Full => 0x41,
+                    CutMode::Partial => 0x42,
                 };
-                self.out.extend_from_slice(&[GS, 0x56, m]);
+                self.out.extend_from_slice(&[GS, 0x56, m, 0x00]);
             }
             Directive::Feed(lines) => {
                 debug_assert!(*lines >= 1, "Directive::feed refuses a feed of no lines");

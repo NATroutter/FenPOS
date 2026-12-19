@@ -12,8 +12,10 @@ const INITIALIZE: &[u8] = &[0x1B, 0x40];
 const SELECT_CP858: &[u8] = &[0x1B, 0x74, 0x13];
 const BOLD_ON: &[u8] = &[0x1B, 0x45, 0x01];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0x00];
-const CUT_FULL: &[u8] = &[0x1D, 0x56, 0x30];
-const CUT_PARTIAL: &[u8] = &[0x1D, 0x56, 0x31];
+/// `GS V 65 0` and `GS V 66 0`: function B, which feeds the last printed line past the blade
+/// before it cuts, so nothing printed above the cut ends up on the next receipt.
+const CUT_FULL: &[u8] = &[0x1D, 0x56, 0x41, 0x00];
+const CUT_PARTIAL: &[u8] = &[0x1D, 0x56, 0x42, 0x00];
 const CENTRE_JUSTIFY: &[u8] = &[0x1B, 0x61, 0x31];
 const DRAWER_PIN_2: &[u8] = &[0x1B, 0x70, 0x00, 0x19, 0xFA];
 const DRAWER_PIN_5: &[u8] = &[0x1B, 0x70, 0x01, 0x19, 0xFA];
@@ -657,7 +659,7 @@ fn matches_recorded_bytes_for_cuts_and_codepage_tables() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 10 1D 56 30")
+        hex("1B 40 1B 74 10 1D 56 41 00")
     );
     assert_eq!(
         ok(
@@ -669,7 +671,7 @@ fn matches_recorded_bytes_for_cuts_and_codepage_tables() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 0F 1D 56 31")
+        hex("1B 40 1B 74 0F 1D 56 42 00")
     );
 }
 

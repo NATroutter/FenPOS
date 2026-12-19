@@ -372,7 +372,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"CUT\",\"mode\":\"FULL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131d5630",
+      "hex": "1b401b74131d564100",
       "lines": 0
     }
   },
@@ -385,7 +385,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"CUT\",\"mode\":\"PARTIAL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131d5631",
+      "hex": "1b401b74131d564200",
       "lines": 0
     }
   },
@@ -503,7 +503,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[{\"text\":\"Thanks\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[{\"type\":\"CUT\",\"mode\":\"FULL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d42005468616e6b730a1d5630",
+      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d42005468616e6b730a1d564100",
       "lines": 1
     }
   },
@@ -516,7 +516,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"FEED\",\"lines\":3},{\"type\":\"CUT\",\"mode\":\"PARTIAL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d42000a0a0a1d5631",
+      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d42000a0a0a1d564200",
       "lines": 0
     }
   },
@@ -529,7 +529,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"DRAWER\",\"pin\":2},{\"type\":\"FEED\",\"lines\":1},{\"type\":\"QR\",\"content\":\"a\",\"size\":3},{\"type\":\"BARCODE\",\"system\":\"CODE39\",\"content\":\"A\"},{\"type\":\"PDF417\",\"content\":\"b\",\"errorLevel\":2,\"columns\":2},{\"type\":\"IMAGE\",\"source\":{\"kind\":\"INLINE\",\"widthDots\":8,\"heightDots\":1,\"data\":\"PA==\"}},{\"type\":\"DRAWER\",\"pin\":5},{\"type\":\"CUT\",\"mode\":\"FULL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b700019fa1b4d301b45001d21001b2d301b61301b321d42000a1b61301d286b0400314130001d286b03003143031d286b03003145311d286b0400315030611d286b03003151301d68641d77021d48301d66301b61301d6b0441001b61301d286b03003041021d286b03003042001d286b03003043031d286b03003044031d286b0400304530321d286b03003046001d286b0400305030621d286b03003051301b61301d763000010001003c1b700119fa1d5630",
+      "hex": "1b401b74131b700019fa1b4d301b45001d21001b2d301b61301b321d42000a1b61301d286b0400314130001d286b03003143031d286b03003145311d286b0400315030611d286b03003151301d68641d77021d48301d66301b61301d6b0441001b61301d286b03003041021d286b03003042001d286b03003043031d286b03003044031d286b0400304530321d286b03003046001d286b0400305030621d286b03003051301b61301d763000010001003c1b700119fa1d564100",
       "lines": 0
     }
   },
@@ -887,7 +887,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"CRLF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[{\"text\":\"x\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"CUT\",\"mode\":\"FULL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d4200780d0a1d5630",
+      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d4200780d0a1d564100",
       "lines": 1
     }
   },
@@ -1225,7 +1225,7 @@
     "assets": [],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"LEFT\",\"spans\":[{\"text\":\"text\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"CUT\",\"mode\":\"FULL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d4200746578740a1d5630",
+      "hex": "1b401b74131b4d301b45001d21001b2d301b61301b321d4200746578740a1d564100",
       "lines": 1
     }
   },
@@ -1258,7 +1258,7 @@
     ],
     "frame": "{\"type\":\"job.dispatch\",\"job\":{\"jobId\":\"j1\",\"device\":\"kitchen\",\"linefeed\":\"LF\",\"lines\":[{\"align\":\"CENTER\",\"spans\":[],\"directives\":[{\"type\":\"IMAGE\",\"source\":{\"kind\":\"REF\",\"ref\":\"logo\",\"widthDots\":16}}]},{\"align\":\"CENTER\",\"spans\":[{\"text\":\"FenPOS Cafe\",\"bold\":true,\"underline\":0,\"invert\":false,\"widthMult\":2,\"heightMult\":2,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[{\"text\":\"==========================================\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[{\"text\":\"Kahvi                               2,50 €\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[{\"text\":\"Pulla...............................3,20 €\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"LEFT\",\"spans\":[{\"text\":\"Yhteensä\",\"bold\":true,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"},{\"text\":\"                            \",\"bold\":true,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"},{\"text\":\"5,70 €\",\"bold\":true,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[]},{\"align\":\"CENTER\",\"spans\":[{\"text\":\"Kiitos käynnistä!\",\"bold\":false,\"underline\":0,\"invert\":false,\"widthMult\":1,\"heightMult\":1,\"font\":\"A\"}],\"directives\":[{\"type\":\"QR\",\"content\":\"https://natroutter.fi/r/42\",\"size\":6}]},{\"align\":\"LEFT\",\"spans\":[],\"directives\":[{\"type\":\"DRAWER\",\"pin\":2},{\"type\":\"FEED\",\"lines\":3},{\"type\":\"CUT\",\"mode\":\"PARTIAL\"}]}]}}",
     "expect": {
-      "hex": "1b401b74131b61311d76300002000200800100ff1b4d301b45011d21111b2d301b61311b321d420046656e504f5320436166650a1b4d301b45001d21001b2d301b61301b321d42003d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d0a4b6168766920202020202020202020202020202020202020202020202020202020202020322c353020d50a50756c6c612e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e332c323020d50a1b4d301b45011d21001b2d301b61301b321d420059687465656e738420202020202020202020202020202020202020202020202020202020352c373020d50a1b4d301b45001d21001b2d301b61311b321d42004b6969746f73206b84796e6e69737484210a1b61311d286b0400314130001d286b03003143061d286b03003145311d286b1d0031503068747470733a2f2f6e6174726f75747465722e66692f722f34321d286b03003151301b700019fa1b4d301b45001d21001b2d301b61301b321d42000a0a0a1d5631",
+      "hex": "1b401b74131b61311d76300002000200800100ff1b4d301b45011d21111b2d301b61311b321d420046656e504f5320436166650a1b4d301b45001d21001b2d301b61301b321d42003d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d0a4b6168766920202020202020202020202020202020202020202020202020202020202020322c353020d50a50756c6c612e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e332c323020d50a1b4d301b45011d21001b2d301b61301b321d420059687465656e738420202020202020202020202020202020202020202020202020202020352c373020d50a1b4d301b45001d21001b2d301b61311b321d42004b6969746f73206b84796e6e69737484210a1b61311d286b0400314130001d286b03003143061d286b03003145311d286b1d0031503068747470733a2f2f6e6174726f75747465722e66692f722f34321d286b03003151301b700019fa1b4d301b45001d21001b2d301b61301b321d42000a0a0a1d564200",
       "lines": 6
     }
   },
