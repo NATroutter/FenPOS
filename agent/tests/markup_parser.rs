@@ -452,6 +452,7 @@ fn pdf417(line: &Line) -> (&str, u8, u8) {
             content,
             error_level,
             columns,
+            ..
         } => (content, *error_level, *columns),
         other => panic!("not a PDF417: {other:?}"),
     }

@@ -6,7 +6,7 @@
 
 use fenpos_agent::encoding::escpos::{SymbolEncodingError, render};
 use fenpos_agent::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
-use fenpos_agent::markup::model::{Directive, Fill, Image, Line, Span, SpanStyle};
+use fenpos_agent::markup::model::{Directive, Fill, Image, Line, Spacing, Span, SpanStyle};
 
 const INITIALIZE: &[u8] = &[0x1B, 0x40];
 const SELECT_CP858: &[u8] = &[0x1B, 0x74, 0x13];
@@ -1003,6 +1003,160 @@ fn feeds_a_barcode_on_to_the_next_whole_line() {
     assert!(output.ends_with(&feed_dots(20)));
 }
 
+// -------------------------------------------------------------------------
+// Spacing a job asks for around a block
+// -------------------------------------------------------------------------
+
+fn spaced(directive: Directive, before: u16, after: Option<u16>) -> Directive {
+    directive.with_spacing(Spacing {
+        before,
+        after,
+        left: 0,
+        right: 0,
+    })
+}
+
+fn render_one(directive: Directive) -> Vec<u8> {
+    ok(
+        &[directive_line(Align::Left, directive)],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    )
+}
+
+#[test]
+fn feeds_before_and_after_a_raster_by_what_the_job_asked() {
+    assert_eq!(
+        render_one(spaced(image(8, 2, &[0xFF, 0x00]), 12, Some(5))),
+        hex("1B 40 1B 74 13 1B 4A 0C 1B 61 30 1D 76 30 00 01 00 02 00 FF 00 1B 4A 05")
+    );
+}
+
+/// A stated feed after the block replaces the rounding, which is how less than a whole line
+/// below it is possible at all.
+#[test]
+fn feeds_nothing_after_a_raster_when_the_job_asks_for_none() {
+    assert_eq!(
+        render_one(spaced(image(8, 2, &[0xFF, 0x00]), 0, Some(0))),
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 02 00 FF 00")
+    );
+}
+
+/// With no feed after it stated, the block still ends on a whole line, counted from the top of
+/// the feed before it.
+#[test]
+fn rounds_a_raster_with_a_feed_before_it_to_the_next_whole_line() {
+    let output = render_one(spaced(image(8, 2, &[0xFF, 0x00]), 12, None));
+
+    assert!(output.ends_with(&feed_dots(16)), "{output:02X?}");
+}
+
+/// `ESC J` carries one byte, so a longer advance is sent as several.
+#[test]
+fn splits_an_advance_longer_than_one_command_can_carry() {
+    let output = render_one(spaced(image(8, 1, &[0xFF]), 300, Some(510)));
+
+    assert!(contains(
+        &output,
+        &[0x1B, 0x4A, 0xFF, 0x1B, 0x4A, 0x2D, 0x1B, 0x61]
+    ));
+    assert!(output.ends_with(&[0x1B, 0x4A, 0xFF, 0x1B, 0x4A, 0xFF]));
+}
+
+/// A QR code and a PDF417 are never rounded, so with no feed after them stated nothing follows.
+#[test]
+fn feeds_around_a_qr_code_only_what_the_job_asked() {
+    let plain = render_one(qr("x", 6));
+    assert!(!contains(&plain, &[0x1B, 0x4A]));
+
+    let output = render_one(spaced(qr("x", 6), 9, Some(21)));
+    let print = [0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30];
+    assert!(contains(
+        &output,
+        &[0x1B, 0x40, 0x1B, 0x74, 0x13, 0x1B, 0x4A, 0x09, 0x1B, 0x61]
+    ));
+    assert!(output.ends_with(&[&print[..], &feed_dots(21)[..]].concat()));
+
+    let pdf = Directive::pdf417("x".to_string(), 1, 3).unwrap();
+    assert!(!contains(&render_one(pdf.clone()), &[0x1B, 0x4A]));
+    assert!(render_one(spaced(pdf, 0, Some(7))).ends_with(&feed_dots(7)));
+}
+
+#[test]
+fn feeds_after_a_barcode_what_the_job_asked_instead_of_the_rounding() {
+    let output = render_one(spaced(barcode(BarcodeSystem::Code39, "FENPOS"), 0, Some(3)));
+    assert!(output.ends_with(&[0x00, 0x1B, 0x4A, 0x03]), "{output:02X?}");
+}
+
+/// The print area is narrowed with `GS L` and `GS W`, which `ESC a` then justifies inside, and
+/// put back to the whole paper as soon as the block is printed.
+#[test]
+fn insets_a_block_by_narrowing_the_print_area_and_restores_it() {
+    let inset = qr("x", 6).with_spacing(Spacing {
+        before: 0,
+        after: None,
+        left: 24,
+        right: 36,
+    });
+    let output = ok(
+        &[directive_line(Align::Center, inset), bold_line("a")],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    // 42 columns are 504 dots: 504 - 24 - 36 = 444 = 0x01BC. A print area wider than the
+    // paper is clamped by the printer to all of it, which is its default.
+    let narrow = [
+        0x1D, 0x4C, 0x18, 0x00, 0x1D, 0x57, 0xBC, 0x01, 0x1B, 0x61, 0x31,
+    ];
+    let restore = [0x1D, 0x4C, 0x00, 0x00, 0x1D, 0x57, 0xFF, 0xFF];
+    let at = index_of(&output, &narrow).expect("the narrowed area before the symbol");
+    let back = index_of(&output, &restore).expect("the whole paper after the symbol");
+    let print = index_of(&output, &[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]).unwrap();
+    assert!(at < print && print < back);
+    assert!(back < index_of(&output, &[b'a', 0x0A]).unwrap());
+}
+
+#[test]
+fn leaves_the_print_area_alone_when_nothing_is_inset() {
+    for directive in [
+        qr("x", 6),
+        barcode(BarcodeSystem::Code39, "FENPOS"),
+        image(8, 1, &[0xFF]),
+    ] {
+        let output = render_one(spaced(directive, 4, Some(4)));
+        assert!(!contains(&output, &[0x1D, 0x4C]), "{output:02X?}");
+        assert!(!contains(&output, &[0x1D, 0x57]), "{output:02X?}");
+    }
+}
+
+#[test]
+fn insets_an_image_and_a_barcode_the_same_way() {
+    let inset = Spacing {
+        before: 0,
+        after: None,
+        left: 12,
+        right: 0,
+    };
+    for directive in [
+        image(8, 1, &[0xFF]).with_spacing(inset),
+        barcode(BarcodeSystem::Code39, "FENPOS").with_spacing(inset),
+    ] {
+        let output = render_one(directive);
+        // 504 - 12 = 492 = 0x01EC.
+        assert!(contains(
+            &output,
+            &[0x1D, 0x4C, 0x0C, 0x00, 0x1D, 0x57, 0xEC, 0x01]
+        ));
+        assert!(contains(
+            &output,
+            &[0x1D, 0x4C, 0x00, 0x00, 0x1D, 0x57, 0xFF, 0xFF]
+        ));
+    }
+}
+
 #[test]
 fn matches_recorded_bytes_for_images() {
     assert_eq!(
@@ -1111,6 +1265,7 @@ fn refuses_a_qr_module_size_the_command_cannot_take() {
         Directive::Qr {
             content: "x".to_string(),
             size: 17,
+            spacing: Spacing::DEFAULT,
         },
     )]);
 
@@ -1128,6 +1283,7 @@ fn refuses_pdf417_settings_the_command_cannot_take() {
             content: "x".to_string(),
             error_level: 9,
             columns: 31,
+            spacing: Spacing::DEFAULT,
         },
     )]);
     assert_eq!(
@@ -1141,6 +1297,7 @@ fn refuses_pdf417_settings_the_command_cannot_take() {
             content: "x".to_string(),
             error_level: 9,
             columns: 3,
+            spacing: Spacing::DEFAULT,
         },
     )]);
     assert_eq!(

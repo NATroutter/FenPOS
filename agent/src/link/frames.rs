@@ -404,11 +404,13 @@ pub enum WireDirective {
     Qr {
         content: String,
         size: u8,
+        spacing: WireSpacing,
     },
     /// Content of 1..255 characters, 1..253 for Code 128.
     Barcode {
         system: BarcodeSystem,
         content: String,
+        spacing: WireSpacing,
     },
     /// ASCII content of 1..1850 characters, error level 0..8, data columns 1..30 as the server
     /// laid the symbol out.
@@ -416,10 +418,39 @@ pub enum WireDirective {
         content: String,
         error_level: u8,
         columns: u8,
+        spacing: WireSpacing,
     },
     /// Drawer connector pin, 2 or 5.
     Drawer(u8),
-    Image(ImageSource),
+    Image {
+        source: ImageSource,
+        spacing: WireSpacing,
+    },
+}
+
+/// The room a job asks for around a block, in dots.
+///
+/// Every field is optional on the wire and a server that sends none of them gets exactly what
+/// it got before they existed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireSpacing {
+    /// Fed before the block, 0..255.
+    pub before: u8,
+    /// Fed after the block, 0..255. `None` leaves the renderer's own default in place.
+    pub after: Option<u8>,
+    /// Taken off the left of the print area while the block prints, 0..4096.
+    pub left: u16,
+    /// Taken off the right of the print area while the block prints, 0..4096.
+    pub right: u16,
+}
+
+impl WireSpacing {
+    pub const DEFAULT: WireSpacing = WireSpacing {
+        before: 0,
+        after: None,
+        left: 0,
+        right: 0,
+    };
 }
 
 /// Where an image's dots come from.

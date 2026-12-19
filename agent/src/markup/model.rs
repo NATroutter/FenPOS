@@ -334,18 +334,55 @@ pub enum Directive {
     Qr {
         content: String,
         size: u8,
+        spacing: Spacing,
     },
     Barcode {
         system: BarcodeSystem,
         content: String,
+        spacing: Spacing,
     },
     Pdf417 {
         content: String,
         error_level: u8,
         columns: u8,
+        spacing: Spacing,
     },
     Drawer(u8),
-    Image(Image),
+    Image {
+        image: Image,
+        spacing: Spacing,
+    },
+}
+
+/// The room around a block, in dots.
+///
+/// The feeds are wider than one `ESC J` can carry so that the renderer, not every caller, is
+/// what splits a long advance into several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spacing {
+    /// Fed before the block.
+    pub before: u16,
+    /// Fed after the block. `None` keeps the default: an image or a barcode is fed on to the
+    /// next whole line, a QR code or a PDF417 is fed nothing.
+    pub after: Option<u16>,
+    /// Taken off the left of the print area while the block prints.
+    pub left: u16,
+    /// Taken off the right of the print area while the block prints.
+    pub right: u16,
+}
+
+impl Spacing {
+    pub const DEFAULT: Spacing = Spacing {
+        before: 0,
+        after: None,
+        left: 0,
+        right: 0,
+    };
+
+    /// Whether the print area is narrowed at all.
+    pub fn insets(&self) -> bool {
+        self.left > 0 || self.right > 0
+    }
 }
 
 fn require_content(content: &str, what: &str) -> Result<(), ModelError> {
@@ -386,12 +423,17 @@ impl Directive {
         Ok(Directive::Qr {
             content,
             size: size as u8,
+            spacing: Spacing::DEFAULT,
         })
     }
 
     pub fn barcode(system: BarcodeSystem, content: String) -> Result<Directive, ModelError> {
         require_content(&content, "barcode")?;
-        Ok(Directive::Barcode { system, content })
+        Ok(Directive::Barcode {
+            system,
+            content,
+            spacing: Spacing::DEFAULT,
+        })
     }
 
     pub fn pdf417(
@@ -414,6 +456,7 @@ impl Directive {
             content,
             error_level: error_level as u8,
             columns: columns as u8,
+            spacing: Spacing::DEFAULT,
         })
     }
 
@@ -427,7 +470,42 @@ impl Directive {
     }
 
     pub fn image(image: Image) -> Directive {
-        Directive::Image(image)
+        Directive::Image {
+            image,
+            spacing: Spacing::DEFAULT,
+        }
+    }
+
+    /// The same directive with `spacing` around it. A directive that is not a block has no room
+    /// around it to set and comes back unchanged.
+    pub fn with_spacing(self, spacing: Spacing) -> Directive {
+        match self {
+            Directive::Qr { content, size, .. } => Directive::Qr {
+                content,
+                size,
+                spacing,
+            },
+            Directive::Barcode {
+                system, content, ..
+            } => Directive::Barcode {
+                system,
+                content,
+                spacing,
+            },
+            Directive::Pdf417 {
+                content,
+                error_level,
+                columns,
+                ..
+            } => Directive::Pdf417 {
+                content,
+                error_level,
+                columns,
+                spacing,
+            },
+            Directive::Image { image, .. } => Directive::Image { image, spacing },
+            other => other,
+        }
     }
 }
 

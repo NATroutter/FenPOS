@@ -14,8 +14,8 @@ use crate::device::registry::DeviceRegistry;
 use crate::device::settings::Device;
 use crate::encoding::escpos;
 use crate::link::ProtocolError;
-use crate::link::frames::{ImageSource, WireDirective, WireJob, WireLine, WireSpan};
-use crate::markup::model::{Directive, Image, Line, ModelError, Span, SpanStyle};
+use crate::link::frames::{ImageSource, WireDirective, WireJob, WireLine, WireSpacing, WireSpan};
+use crate::markup::model::{Directive, Image, Line, ModelError, Spacing, Span, SpanStyle};
 use crate::print::CompiledJob;
 
 /// Source column recorded for spans that came off the wire.
@@ -112,28 +112,59 @@ fn to_directive(
     let built = match directive {
         WireDirective::Cut(mode) => Ok(Directive::cut(*mode)),
         WireDirective::Feed(lines) => Directive::feed(i64::from(*lines)),
-        WireDirective::Qr { content, size } => Directive::qr(content.clone(), i64::from(*size)),
-        WireDirective::Barcode { system, content } => Directive::barcode(*system, content.clone()),
+        WireDirective::Qr {
+            content,
+            size,
+            spacing,
+        } => Directive::qr(content.clone(), i64::from(*size)).map(spaced(spacing)),
+        WireDirective::Barcode {
+            system,
+            content,
+            spacing,
+        } => Directive::barcode(*system, content.clone()).map(spaced(spacing)),
         WireDirective::Pdf417 {
             content,
             error_level,
             columns,
+            spacing,
         } => Directive::pdf417(
             content.clone(),
             i64::from(*error_level),
             i64::from(*columns),
-        ),
+        )
+        .map(spaced(spacing)),
         WireDirective::Drawer(pin) => Directive::drawer(i64::from(*pin)),
-        WireDirective::Image(ImageSource::Ref { name, width_dots }) => {
-            return synced(name, *width_dots, registry);
+        WireDirective::Image {
+            source: ImageSource::Ref { name, width_dots },
+            spacing,
+        } => {
+            return synced(name, *width_dots, registry).map(spaced(spacing));
         }
-        WireDirective::Image(ImageSource::Inline {
-            width_dots,
-            height_dots,
-            data,
-        }) => Image::new(*width_dots, *height_dots, data.clone()).map(Directive::image),
+        WireDirective::Image {
+            source:
+                ImageSource::Inline {
+                    width_dots,
+                    height_dots,
+                    data,
+                },
+            spacing,
+        } => Image::new(*width_dots, *height_dots, data.clone())
+            .map(Directive::image)
+            .map(spaced(spacing)),
     };
     built.map_err(refused)
+}
+
+/// Carries the wire's spacing onto a built directive.
+fn spaced(spacing: &WireSpacing) -> impl Fn(Directive) -> Directive + '_ {
+    move |directive| {
+        directive.with_spacing(Spacing {
+            before: u16::from(spacing.before),
+            after: spacing.after.map(u16::from),
+            left: spacing.left,
+            right: spacing.right,
+        })
+    }
 }
 
 /// Finds the dots for an image the server said this agent already holds.
