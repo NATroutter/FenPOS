@@ -538,7 +538,9 @@ fn refuses_a_pdf417_whose_length_would_wrap() {
 fn matches_recorded_bytes_for_plain_text() {
     assert_eq!(
         render_text("hi", Codepage::Cp858, Linefeed::Lf),
-        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 68 69 0A")
+        hex(
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 68 69 0A"
+        )
     );
 }
 
@@ -556,8 +558,8 @@ fn matches_recorded_bytes_for_every_style_field() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Crlf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 31 1B 45 01 1D 21 12 1B 2D 32 1B 61 32 1B 32 1D 42 01 61 \
-             1B 4D 30 1B 45 00 1D 21 00 1B 2D 31 1B 61 32 1B 32 1D 42 00 62 0D 0A"
+            "1B 40 1B 74 13 1B 4D 31 1B 45 01 1D 21 12 1B 2D 32 1B 61 32 1B 33 1E 1D 42 01 61 \
+             1B 4D 30 1B 45 00 1D 21 00 1B 2D 31 1B 61 32 1B 33 1E 1D 42 00 62 0D 0A"
         )
     );
 }
@@ -577,10 +579,10 @@ fn matches_recorded_bytes_for_size_extremes_and_font_b() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 77 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 \
-             1B 4D 30 1B 45 00 1D 21 07 1B 2D 30 1B 61 30 1B 32 1D 42 00 62 \
-             1B 4D 30 1B 45 00 1D 21 70 1B 2D 30 1B 61 30 1B 32 1D 42 00 63 \
-             1B 4D 31 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 01 64 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 77 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 \
+             1B 4D 30 1B 45 00 1D 21 07 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 62 \
+             1B 4D 30 1B 45 00 1D 21 70 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 63 \
+             1B 4D 31 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 01 64 0A"
         )
     );
 }
@@ -605,9 +607,9 @@ fn matches_recorded_bytes_for_a_feed_between_centred_lines() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 61 0A \
-             1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 0A 0A \
-             1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 62 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 61 0A \
+             1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 0A 0A \
+             1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 62 0A"
         )
     );
 }
@@ -619,7 +621,7 @@ fn matches_recorded_bytes_for_a_rule_under_crlf_and_none() {
     assert_eq!(
         ok(&[euro], Codepage::Cp858, Linefeed::Crlf, 5),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 32 1B 32 1D 42 00 \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 32 1B 33 1E 1D 42 00 \
              D5 D5 D5 D5 D5 0A"
         )
     );
@@ -628,7 +630,7 @@ fn matches_recorded_bytes_for_a_rule_under_crlf_and_none() {
     assert_eq!(
         ok(&[dash], Codepage::Cp858, Linefeed::None, 3),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 2D 2D 2D 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 2D 2D 2D 0A"
         )
     );
 }
@@ -644,7 +646,7 @@ fn matches_recorded_bytes_for_plain_text_after_a_rule() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 3),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 \
              2D 2D 2D 0A 78 0A"
         )
     );
@@ -689,7 +691,7 @@ fn matches_recorded_bytes_for_text_followed_by_directives_on_one_line() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Crlf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 74 0D 0A \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 74 0D 0A \
              1B 61 31 1D 28 6B 04 00 31 41 30 00 1D 28 6B 03 00 31 43 04 1D 28 6B 03 00 31 45 31 \
              1D 28 6B 04 00 31 50 30 71 1D 28 6B 03 00 31 51 30 1B 70 00 19 FA"
         )
@@ -817,7 +819,7 @@ fn matches_recorded_bytes_for_every_barcode_symbology() {
                 Linefeed::Lf,
                 42
             ),
-            hex(&format!("{HEAD} {tail}")),
+            hex(&format!("{HEAD} {tail} 1B 4A 14")),
             "{system:?} {content}"
         );
     }
@@ -915,8 +917,90 @@ fn leaves_function_a_content_unbounded() {
         42,
     );
 
-    assert_eq!(output.len(), 424);
-    assert_eq!(output.last(), Some(&0x00));
+    assert_eq!(output.len(), 427);
+    assert!(output.ends_with(&[0x00, 0x1B, 0x4A, 0x14]));
+}
+
+// -------------------------------------------------------------------------
+// Line pitch
+// -------------------------------------------------------------------------
+
+/// The pitch every text line advances by, which the server's line budget and preview assume.
+const PITCH: &[u8] = &[0x1B, 0x33, 30];
+
+fn feed_dots(dots: u8) -> [u8; 3] {
+    [0x1B, 0x4A, dots]
+}
+
+/// What follows the dots of a blank raster eight dots wide and `height` dots tall.
+fn after_raster(height: u32) -> Vec<u8> {
+    let width = 8;
+    let dots = vec![0x00; height as usize];
+    let output = ok(
+        &[directive_line(Align::Left, image(width, height, &dots))],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+    let header = 8;
+    let start = index_of(&output, &[0x1D, b'v', b'0']).expect("a raster command");
+    output[start + header + height as usize..].to_vec()
+}
+
+/// The printer's own default spacing differs between models, so the pitch is stated outright.
+#[test]
+fn sets_the_line_pitch_explicitly_instead_of_the_printer_default() {
+    let output = render_text("hi", Codepage::Cp858, Linefeed::Lf);
+
+    assert!(contains(&output, PITCH));
+    assert!(
+        !contains(&output, &[0x1B, 0x32]),
+        "ESC 2 is the printer default"
+    );
+}
+
+#[test]
+fn restates_the_pitch_in_a_feeds_preamble() {
+    let output = ok(
+        &[directive_line(Align::Left, Directive::feed(2).unwrap())],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    assert!(output.ends_with(&[0x1B, 0x33, 30, 0x1D, 0x42, 0x00, 0x0A, 0x0A]));
+}
+
+/// A raster advances the paper by exactly its own height, so it is fed on to the next whole
+/// line, the same paper the server charged it and the preview drew it on.
+#[test]
+fn feeds_a_raster_on_to_the_next_whole_line() {
+    assert_eq!(after_raster(24), feed_dots(6));
+    assert_eq!(after_raster(1), feed_dots(29));
+    assert_eq!(after_raster(31), feed_dots(29));
+    assert_eq!(after_raster(59), feed_dots(1));
+}
+
+#[test]
+fn feeds_nothing_after_a_raster_that_ends_on_a_whole_line() {
+    assert_eq!(after_raster(30), Vec::<u8>::new());
+    assert_eq!(after_raster(90), Vec::<u8>::new());
+}
+
+/// A barcode is always 100 dots tall, so it is always fed the 20 dots to the next whole line.
+#[test]
+fn feeds_a_barcode_on_to_the_next_whole_line() {
+    let output = ok(
+        &[directive_line(
+            Align::Left,
+            barcode(BarcodeSystem::Code39, "FENPOS"),
+        )],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    assert!(output.ends_with(&feed_dots(20)));
 }
 
 #[test]
@@ -931,7 +1015,7 @@ fn matches_recorded_bytes_for_images() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 31 1D 76 30 00 02 00 03 00 80 00 80 00 80 00")
+        hex("1B 40 1B 74 13 1B 61 31 1D 76 30 00 02 00 03 00 80 00 80 00 80 00 1B 4A 1B")
     );
     assert_eq!(
         ok(
@@ -940,7 +1024,7 @@ fn matches_recorded_bytes_for_images() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 32 1D 76 30 00 02 00 02 00 80 01 00 FF")
+        hex("1B 40 1B 74 13 1B 61 32 1D 76 30 00 02 00 02 00 80 01 00 FF 1B 4A 1C")
     );
 }
 
@@ -958,7 +1042,7 @@ fn clears_set_bits_in_the_padding() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 02 00 02 00 FF 80 00 00")
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 02 00 02 00 FF 80 00 00 1B 4A 1C")
     );
     assert_eq!(
         ok(
@@ -967,7 +1051,7 @@ fn clears_set_bits_in_the_padding() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 01 00 E0")
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 01 00 E0 1B 4A 1D")
     );
 }
 
@@ -982,7 +1066,7 @@ fn matches_recorded_bytes_for_a_drawer_pulse_between_bold_lines() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 0A \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 0A \
              1B 70 00 19 FA 62 0A"
         )
     );
@@ -994,7 +1078,7 @@ fn matches_recorded_bytes_for_unmappable_text() {
     assert_eq!(
         render_text("a😀b€", Codepage::Cp437, Linefeed::None),
         hex(
-            "1B 40 1B 74 00 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 3F 62 3F"
+            "1B 40 1B 74 00 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 3F 62 3F"
         )
     );
 }
@@ -1012,7 +1096,7 @@ fn ignores_unresolved_fills() {
 
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Lf, 42),
-        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 0A")
+        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 0A")
     );
 }
 

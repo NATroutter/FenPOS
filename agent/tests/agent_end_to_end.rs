@@ -312,7 +312,7 @@ async fn pairs_from_the_environment_prints_a_dispatched_job_and_shuts_down() {
     );
     assert!(
         frames.iter().any(|frame| frame["type"] == "log"
-            && frame["message"] == "Accepted job j1 (2 lines, 47 bytes)"),
+            && frame["message"] == "Accepted job j1 (2 lines, 48 bytes)"),
         "the accepted job was not reported: {frames:#?}"
     );
     assert!(

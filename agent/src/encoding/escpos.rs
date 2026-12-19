@@ -17,6 +17,17 @@ const ESC: u8 = 0x1B;
 const GS: u8 = 0x1D;
 const LF: u8 = 0x0A;
 
+/// Dots the paper advances for one printed line: the 24-dot glyph cell and the spacing below it.
+///
+/// Sent with `ESC 3` in every style preamble rather than left to the printer's default, which
+/// differs between models. Every raster and barcode is fed on to the next multiple of it, so a
+/// block takes whole lines of paper the way the server charges it and the preview draws it. The
+/// server states the same figure as `LINE_PITCH_DOTS` in `fenpos/lib/markup/blocks.ts`.
+pub const LINE_PITCH_DOTS: u8 = 30;
+
+/// Height of every barcode, set with `GS h` before it prints.
+const BARCODE_HEIGHT_DOTS: u8 = 100;
+
 /// Code 128 code set B, the full printable ASCII range, named in front of every payload.
 const CODE128_SET_B: &str = "{B";
 
@@ -207,6 +218,10 @@ impl Renderer {
     }
 
     /// QR model 1, error correction M.
+    ///
+    /// Not fed on to a whole line the way a barcode is: the symbol's height follows from the
+    /// version the printer picks for the data, which this side never learns. The same holds for
+    /// PDF417, whose row count the printer chooses.
     fn qr(&mut self, content: &str, size: u8, align: Align) -> Result<(), SymbolEncodingError> {
         const WHAT: &str = "QR code";
         if !(1..=16).contains(&size) {
@@ -294,7 +309,8 @@ impl Renderer {
         self.out.extend_from_slice(data);
     }
 
-    /// Height 100 dots, module width 2, no human-readable line, its font A.
+    /// Height 100 dots, module width 2, no human-readable line, its font A, then fed on to the
+    /// next whole line.
     fn barcode(
         &mut self,
         system: BarcodeSystem,
@@ -316,7 +332,7 @@ impl Renderer {
         self.out.extend_from_slice(&[
             GS,
             0x68,
-            100,
+            BARCODE_HEIGHT_DOTS,
             GS,
             0x77,
             2,
@@ -340,10 +356,26 @@ impl Renderer {
             self.out.extend_from_slice(bytes);
             self.out.push(0x00);
         }
+        self.finish_line(u32::from(BARCODE_HEIGHT_DOTS));
         Ok(())
     }
 
-    /// `GS v 0` in normal density with the dots as they arrived, except for padding.
+    /// Feeds the paper from the bottom of a block `height` dots tall to the next whole line.
+    ///
+    /// A raster or a barcode advances the paper by exactly its own height, with no line spacing
+    /// after it. Without this the line after it would start straight under its last dot row, on
+    /// paper the server and the preview count as part of the block. `ESC J` feeds without
+    /// printing, and nothing is sent when the block already ends on a whole line.
+    fn finish_line(&mut self, height: u32) {
+        let pitch = u32::from(LINE_PITCH_DOTS);
+        let rest = (pitch - height % pitch) % pitch;
+        if rest > 0 {
+            self.out.extend_from_slice(&[ESC, 0x4A, rest as u8]);
+        }
+    }
+
+    /// `GS v 0` in normal density with the dots as they arrived, except for padding, then fed on
+    /// to the next whole line.
     ///
     /// A bit set in a row's padding lies past the image's width, so it is cleared rather than
     /// sent as a stray dot at the edge of the image.
@@ -368,12 +400,13 @@ impl Renderer {
             self.out.extend_from_slice(body);
             self.out.push(last & last_mask);
         }
+        self.finish_line(u32::from(image.height_dots()));
     }
 }
 
-/// The 20-byte style preamble: font, emphasis, size, underline, justification, default line
-/// spacing and reverse printing, in the order the golden fixtures pin.
-fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
+/// The 21-byte style preamble: font, emphasis, size, underline, justification, line pitch and
+/// reverse printing, in the order the golden fixtures pin.
+fn preamble(style: SpanStyle, align: Align) -> [u8; 21] {
     let font = match style.font() {
         Font::A => 0x30,
         Font::B => 0x31,
@@ -396,7 +429,8 @@ fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
         0x61,
         justification(align),
         ESC,
-        0x32,
+        0x33,
+        LINE_PITCH_DOTS,
         GS,
         0x42,
         style.invert() as u8,
