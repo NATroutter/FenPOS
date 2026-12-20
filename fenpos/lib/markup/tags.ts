@@ -119,12 +119,9 @@ export const TAGS: Record<string, Tag> = {
 					because: "applies to a stored font, not to the printer's own",
 				},
 			},
-			// Room around the text is room in the picture of the line, and only a stored font makes one.
-			...spacingAttributes({
-				attribute: "font",
-				isNot: Font.values,
-				because: "applies to a stored font, not to the printer's own",
-			}),
+			// Room around the text is room in a picture of the line. A stored font always makes one, and
+			// the printer's own faces make one only inside a block, which the tree checks where it knows.
+			...SPACING,
 		},
 	},
 	/** Line justification. Paired, and required to own its whole line. */

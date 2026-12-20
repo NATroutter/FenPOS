@@ -582,12 +582,16 @@ impl<'a> Parser<'a> {
                     "<text> size applies to a stored font, not to the printer's own",
                 ));
             }
+            // The server draws the printer's own faces inside a block, where room around them
+            // means something. This console has no blocks, so here it is always refused.
             if let Some(name) = Tag::Text.spacing_written(attributes) {
                 return Err(self.fail(
                     error::INVALID_ATTRIBUTE,
                     attributes.column(name),
                     name,
-                    format!("<text> {name} applies to a stored font, not to the printer's own"),
+                    format!(
+                        "<text> {name} applies to a stored font, or to the printer's own inside a block, where it is drawn"
+                    ),
                 ));
             }
             return Ok(self.style.with_font(built_in));

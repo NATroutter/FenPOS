@@ -449,10 +449,13 @@ class DocumentBuilder {
 		}
 
 		const attributes = readAttributes(tag.name, token.attributes, tag.attributes, token.line, token.column);
-		this.requirePlacement(tag, token.line, token.column);
 		// A box pads inside its border. Everything else that takes a pad has no border of its own to
 		// pad inside of, so there the pad is more room outside, on top of the margin.
 		const spacing = outsideSpacing(attributes, tag.name === "box");
+		if (spacing && tag.name === "text") {
+			this.requireDrawnText(token, attributes);
+		}
+		this.requirePlacement(tag, token.line, token.column);
 
 		if (isContentTag(tag.name)) {
 			this.openContent(tag, token, attributes, spacing);
@@ -511,6 +514,29 @@ class DocumentBuilder {
 			default:
 				throw new Error(`Tag ${tag.name} has no place in a document`);
 		}
+	}
+
+	/**
+	 * Refuses room around text the printer prints in its own face.
+	 *
+	 * Room is room in a picture of the line. A stored font is always drawn into one, and the
+	 * printer's own faces are drawn only inside a block. Anywhere else the printer sets the text
+	 * itself, as characters, and there is nothing to put room around.
+	 *
+	 * @throws MarkupError naming the first `margin` or `pad` attribute written
+	 */
+	private requireDrawnText(token: OpenToken, attributes: Attributes): void {
+		if (!Font.is((attributes.font as string).toUpperCase()) || this.enclosingRegion() !== null) {
+			return;
+		}
+		const name = spacingWritten(token);
+		throw new MarkupError(
+			MARKUP_ERRORS.invalidAttribute,
+			token.line,
+			attributeColumn(token, name),
+			name,
+			`<text> ${name} applies to a stored font, or to the printer's own inside a block, where it is drawn`,
+		);
 	}
 
 	private openScope(tag: Tag, scope: ScopeTag, token: OpenToken, attributes: Attributes, spacing?: Sides): void {

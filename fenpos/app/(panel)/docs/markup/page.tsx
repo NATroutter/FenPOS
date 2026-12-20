@@ -250,8 +250,9 @@ const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 		pad: "Added to the margin.",
 	},
 	{
-		tag: "<text font=name>",
-		margin: "Room around the drawn text. A stored font only: the printer's own a and b refuse it.",
+		tag: "<text>",
+		margin:
+			"Room around the drawn text. Always in a stored font. In the printer's own a and b only inside a block, where they are drawn: anywhere else the printer sets them as characters, and room is refused.",
 		pad: "Added to the margin.",
 	},
 	{

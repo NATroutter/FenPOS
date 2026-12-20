@@ -670,11 +670,28 @@ describe("margin and pad", () => {
 		expect(refusal("<text font=a>\n<hr margin=6>\n</text>").code).toBe(MARKUP_ERRORS.invalidAttribute);
 	});
 
-	it("refuses room around text in the printer's own font", () => {
-		expect(refusal("<text font=a margin=6>x</text>").message).toContain(
-			"applies to a stored font, not to the printer's own",
+	it("refuses room around text the printer prints in its own font", () => {
+		const refused = refusal("<text font=a margin-left=6>x</text>");
+
+		expect(refused.code).toBe(MARKUP_ERRORS.invalidAttribute);
+		expect(refused.column).toBe(14);
+		expect(refused.message).toBe(
+			"<text> margin-left applies to a stored font, or to the printer's own inside a block, where it is drawn",
 		);
 		expect(() => build("<text font=mono size=24 margin=6>x</text>")).not.toThrow();
+	});
+
+	it("takes room around text in the printer's own font inside a block, where it is drawn", () => {
+		const box = build("<box>\n<text font=b margin=6 pad-left=12>x</text>\n</box>").nodes[0] as {
+			children: { kind: string; spacing?: unknown }[];
+		};
+
+		expect(box.children.find((child) => child.kind === "scope")?.spacing).toEqual({
+			top: 6,
+			right: 6,
+			bottom: 6,
+			left: 18,
+		});
 	});
 
 	it("takes room around a checkbox only in a check list", () => {

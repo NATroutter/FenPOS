@@ -1038,6 +1038,6 @@ fn refuses_room_the_console_has_no_way_to_give() {
     assert_eq!(text.column, 14);
     assert_eq!(
         text.message,
-        "<text> pad applies to a stored font, not to the printer's own"
+        "<text> pad applies to a stored font, or to the printer's own inside a block, where it is drawn"
     );
 }

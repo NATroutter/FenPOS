@@ -173,6 +173,13 @@ describe("the room around a drawn element", () => {
 		expect(negative.heightDots).toBe(plain.heightDots);
 	});
 
+	it("moves text in the printer's own font inside a block by its margin", () => {
+		const plain = inkBounds(drawn("<box border=none pad=0>\n<text font=a>A</text>\n</box>"));
+		const moved = inkBounds(drawn("<box border=none pad=0>\n<text font=a margin-left=24>A</text>\n</box>"));
+
+		expect(moved?.left).toBe((plain?.left ?? 0) + 24);
+	});
+
 	it("adds a pad to a margin on an element with no border", () => {
 		const both = inkBounds(drawn("<bar value=100 margin-left=12 pad-left=12>"));
 
