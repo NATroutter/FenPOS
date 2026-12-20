@@ -1,6 +1,7 @@
 import type { ImageRaster } from "@/lib/assets/dither";
 import { LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 import type { Node } from "@/lib/markup/document";
+import { MARKUP_ERRORS, MarkupError } from "@/lib/markup/errors";
 import { added, largest, type Sides } from "@/lib/markup/spacing";
 import type { Side } from "@/lib/markup/tags";
 
@@ -38,6 +39,38 @@ export function toWholeLine(from: number, height: number): number {
  */
 export function placedLines(heightDots: number, placement: Placement): number {
 	return Math.ceil((placement.feedBefore + heightDots + placement.feedAfter) / LINE_PITCH_DOTS);
+}
+
+/**
+ * Refuses room beside a block that leaves it none of the width it has to print in.
+ *
+ * @param tag the block's tag, without its brackets
+ * @param beside the dots its left and right room take together
+ * @param offered the dots it has: the paper's, or what the block around it offers
+ * @param of which of the two `offered` is, for the refusal to say
+ * @param line the line its tag was written on
+ * @param column the column its tag was written at
+ * @throws MarkupError when the room takes all of it
+ */
+export function requireRoomBeside(
+	tag: string,
+	beside: number,
+	offered: number,
+	of: "paper" | "block",
+	line: number,
+	column: number,
+): void {
+	if (beside === 0 || beside < offered) {
+		return;
+	}
+	const what = of === "paper" ? "dots this device's paper has" : "dots it is offered";
+	throw new MarkupError(
+		MARKUP_ERRORS.invalidAttribute,
+		line,
+		column,
+		"margin",
+		`This <${tag}> takes ${beside} dots of room beside it, which leaves nothing of the ${offered} ${what}. Take room off its sides.`,
+	);
 }
 
 /**

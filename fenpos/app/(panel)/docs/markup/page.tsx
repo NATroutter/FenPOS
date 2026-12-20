@@ -924,8 +924,9 @@ export default async function MarkupDocsPage() {
 								<P>
 									<Mono>margin</Mono> is room outside what an element inks and <Mono>pad</Mono> is room inside its
 									border, the way CSS has them. Both are counted in dots: 30 dots is one printed line and 12 dots is one
-									column. <Mono>margin</Mono> takes -240 to 240 and <Mono>pad</Mono> takes 0 to 240, and leaving either
-									off adds no room at all. They go on every tag this server draws as dots and on the blocks the printer
+									column. <Mono>margin</Mono> takes -240 to 240 and <Mono>pad</Mono> takes 0 to 240. Leaving either off
+									adds no room, except that a <Mono>&lt;box&gt;</Mono> and a <Mono>&lt;table&gt;</Mono>&apos;s cells keep
+									6 dots of pad a side. They go on every tag this server draws as dots and on the blocks the printer
 									draws itself, listed beside this.
 								</P>
 
@@ -973,7 +974,18 @@ export default async function MarkupDocsPage() {
 									Room to the left and right of a block narrows it, and its alignment and its <Mono>width</Mono> apply
 									inside what is left. A QR code, a barcode, a PDF417 and an image on a line of their own are narrowed
 									by the printer itself, which sets its print area in from each side while the block prints and back
-									again after.
+									again after. Room beside a block or an image that leaves it none of the paper, or none of the block
+									it sits in, is refused with <ErrorRef code="invalid_attribute" />, as a symbol too wide for what its
+									room leaves is refused with <ErrorRef code="symbol_too_wide" />.
+								</P>
+
+								<P>
+									An agent&apos;s own console takes the same room around a QR code, a barcode and a PDF417, and refuses
+									room beside one that leaves none of the paper. It cannot measure a symbol, so a print area narrowed
+									below the symbol&apos;s own width is left to the printer, which may skip the symbol. Console images
+									take top and bottom room only: the console holds an image at the share of the whole paper it was
+									synced for, so it leaves the room beside one out rather than narrow the print area around it. The
+									room beside one is still checked against the paper.
 								</P>
 
 								<P>

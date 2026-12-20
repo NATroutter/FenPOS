@@ -30,7 +30,7 @@ const LF: u8 = 0x0A;
 pub const LINE_PITCH_DOTS: u8 = 30;
 
 /// Dots one column of font A takes across, which is what the job's column count is laid out in.
-const DOTS_PER_COLUMN: u8 = 12;
+pub const DOTS_PER_COLUMN: u8 = 12;
 
 /// Height of every barcode, set with `GS h` before it prints.
 const BARCODE_HEIGHT_DOTS: u8 = 100;

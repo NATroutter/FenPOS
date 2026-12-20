@@ -7,6 +7,7 @@ import { share } from "@/lib/markup/fill";
 import { printedWidthDots, type ResolvedImages } from "@/lib/markup/images";
 import { expandList } from "@/lib/markup/lists";
 import { PLAIN, type SpanStyle } from "@/lib/markup/model";
+import { requireRoomBeside } from "@/lib/markup/placement";
 import { added, readSides, type Sides } from "@/lib/markup/spacing";
 import { PAD, type Side } from "@/lib/markup/tags";
 import { Canvas } from "@/lib/raster/canvas";
@@ -216,12 +217,14 @@ export function buildFlow(
 				case "rule":
 					previousWasBreak = false;
 					closeSequence(align, wrap);
-					children.push(spaced({ node: ruleNode(), align: "LEFT" }, node.spacing, nested));
+					children.push(
+						spaced({ node: ruleNode(), align: "LEFT" }, node.spacing, nested, { tag: "hr", ...node }),
+					);
 					break;
 				case "block":
 					previousWasBreak = false;
 					closeSequence(align, wrap);
-					children.push(spaced({ node: blockNode(node, context), align }, node.spacing, nested));
+					children.push(spaced({ node: blockNode(node, context), align }, node.spacing, nested, node));
 					break;
 				// A list reaches here only inside a region — a box or a cell — because every list at the
 				// document's own level was expanded before the line was handed over. Expanded here too,
@@ -379,11 +382,20 @@ function inlineSequence(
  * at the top of a line the printer feeds it. A negative side has nothing to give back here, because
  * a block is laid out to the width it is offered and has no blank edge of its own outside it.
  *
+ * Room beside it that leaves it no width at all is refused rather than drawn as nothing.
+ *
  * @param child the block, and the align it was placed under
  * @param spacing the room around it, or undefined for none
  * @param nested whether the block sits inside another
+ * @param at the block's tag and where it was written, for the refusal to name
+ * @throws MarkupError when the room beside it takes all the width it is offered
  */
-function spaced(child: FlowChild, spacing: Sides | undefined, nested: boolean): FlowChild {
+function spaced(
+	child: FlowChild,
+	spacing: Sides | undefined,
+	nested: boolean,
+	at: { tag: string; line: number; column: number },
+): FlowChild {
 	if (!spacing) {
 		return child;
 	}
@@ -391,7 +403,10 @@ function spaced(child: FlowChild, spacing: Sides | undefined, nested: boolean): 
 	const right = added(spacing.right);
 	const top = nested ? added(spacing.top) : 0;
 	const bottom = nested ? added(spacing.bottom) : 0;
-	const inner = (availableWidth: number): number => Math.max(0, availableWidth - left - right);
+	const inner = (availableWidth: number): number => {
+		requireRoomBeside(at.tag, left + right, availableWidth, nested ? "block" : "paper", at.line, at.column);
+		return availableWidth - left - right;
+	};
 	return {
 		align: "LEFT",
 		node: {

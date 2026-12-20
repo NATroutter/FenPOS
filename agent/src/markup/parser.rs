@@ -819,7 +819,7 @@ impl<'a> Parser<'a> {
             column,
             value,
             system,
-            spacing: spacing_of(tag, attributes),
+            spacing: spacing_of(attributes),
             content: String::new(),
             line: self.line,
         });
@@ -1164,10 +1164,9 @@ fn strip_padding(text: &str) -> &str {
 /// synced whole, so neither has a blank edge this side could trim. A side nothing set keeps the
 /// renderer's default.
 ///
-/// An image's left and right are left out. This agent holds an image only at a share of the whole
-/// paper it was synced for, so it cannot print one at a share of a narrower area, and narrowing the
-/// area around a raster sized for the paper would cut it off.
-fn spacing_of(tag: Tag, attributes: &Attributes) -> Spacing {
+/// An image's left and right are read like any other block's, so they can be checked against the
+/// paper, and the console compiler then leaves them out: see `print::compiler`.
+fn spacing_of(attributes: &Attributes) -> Spacing {
     let margin = sides(attributes, MARGIN);
     let pad = sides(attributes, PAD);
     let side = |index: usize| match (margin[index], pad[index]) {
@@ -1175,16 +1174,11 @@ fn spacing_of(tag: Tag, attributes: &Attributes) -> Spacing {
         (m, p) => Some(m.unwrap_or(0) + p.unwrap_or(0)),
     };
     let room = |value: Option<i32>| value.map_or(0, |dots| dots.max(0) as u16);
-    let (left, right) = if tag == Tag::Image {
-        (0, 0)
-    } else {
-        (room(side(3)), room(side(1)))
-    };
     Spacing {
         before: room(side(0)),
         after: side(2).map(|dots| dots.max(0) as u16),
-        left,
-        right,
+        left: room(side(3)),
+        right: room(side(1)),
     }
 }
 

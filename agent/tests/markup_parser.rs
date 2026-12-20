@@ -1010,7 +1010,7 @@ fn leaves_a_side_nothing_set_to_the_renderer_default() {
 }
 
 #[test]
-fn feeds_around_an_image_but_leaves_its_width_to_what_was_synced() {
+fn reads_every_side_of_an_image_for_the_compiler_to_check() {
     let line = with(&logo_at_any_width(), "<image margin=6,24>logo</image>").unwrap();
 
     assert_eq!(
@@ -1018,8 +1018,8 @@ fn feeds_around_an_image_but_leaves_its_width_to_what_was_synced() {
         Spacing {
             before: 6,
             after: Some(6),
-            left: 0,
-            right: 0,
+            left: 24,
+            right: 24,
         }
     );
 }

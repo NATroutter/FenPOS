@@ -6,7 +6,8 @@ mod support;
 use fenpos_agent::device::settings::{Device, LimitSettings, PrintSettings};
 use fenpos_agent::encoding::codepage;
 use fenpos_agent::enums::{Codepage, Linefeed, UnsupportedPolicy};
-use fenpos_agent::markup::images::NoImages;
+use fenpos_agent::markup::images::{ImageResolver, NoImages};
+use fenpos_agent::markup::model::Image;
 use fenpos_agent::print::CompiledJob;
 use fenpos_agent::print::compiler::{PrintRequestError, compile};
 
@@ -329,6 +330,64 @@ fn measures_lines_in_utf16_code_units() {
 
     assert_eq!(error(&data(&[&at_limit])).code, "unsupported_character");
     assert_eq!(error(&data(&[&over])).code, "line_too_long");
+}
+
+/// A resolver holding a one-dot `logo` at any printed width.
+fn logo() -> impl ImageResolver {
+    |name: &str, _width: u8| (name == "logo").then(|| Image::new(1, 1, vec![0x80u8]).unwrap())
+}
+
+#[test]
+fn refuses_room_beside_a_symbol_that_leaves_none_of_the_paper() {
+    // Ten columns are 120 dots, all of which 60 a side takes.
+    let failure = compile(
+        &data(&["x", "<qr margin=0,60>x</qr>"]),
+        &wrapping_device(true),
+        &NoImages,
+    )
+    .unwrap_err();
+
+    assert_eq!(failure.code, "invalid_attribute");
+    assert_eq!(failure.line, Some(2));
+    assert_eq!(
+        failure.message,
+        "This <qr> takes 120 dots of room beside it, which leaves nothing of the 120 dots this \
+         device's paper has. Take room off its sides."
+    );
+    assert!(
+        compile(
+            &data(&["<qr margin=0,59>x</qr>"]),
+            &wrapping_device(true),
+            &NoImages
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn refuses_room_beside_an_image_that_leaves_none_of_the_paper() {
+    let failure = compile(
+        &data(&["<image pad=0,60>logo</image>"]),
+        &wrapping_device(true),
+        &logo(),
+    )
+    .unwrap_err();
+
+    assert_eq!(failure.code, "invalid_attribute");
+    assert!(failure.message.starts_with("This <image> takes 120 dots"));
+}
+
+#[test]
+fn feeds_around_a_console_image_but_never_narrows_the_print_area_for_it() {
+    let job = compile(
+        &data(&["<image margin=6,24>logo</image>"]),
+        &wrapping_device(true),
+        &logo(),
+    )
+    .unwrap();
+
+    assert!(contains(&job.payload, &[0x1B, 0x4A, 6]));
+    assert!(!contains(&job.payload, &[0x1D, 0x4C]));
 }
 
 #[test]

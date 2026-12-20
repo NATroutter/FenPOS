@@ -1202,6 +1202,27 @@ describe("the room around an element on the wire", () => {
 		expect(thrown.message).toMatch(/its margins take 480 more/);
 	});
 
+	it("refuses an image whose side room leaves none of the paper to print it on", () => {
+		// Ten columns are 120 dots, all of which 60 a side takes.
+		const thrown = refusal(() => run("x\n<image margin=6,60>framed</image>"));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 2, column: 1, detail: "margin" } });
+		expect(thrown.message).toBe(
+			"This <image> takes 120 dots of room beside it, which leaves nothing of the 120 dots this device's paper has. Take room off its sides.",
+		);
+	});
+
+	it("refuses a block whose side room leaves none of the width it is offered", () => {
+		expect(refusal(() => run("<box margin=0,60>\nA\n</box>")).message).toBe(
+			"This <box> takes 120 dots of room beside it, which leaves nothing of the 120 dots this device's paper has. Take room off its sides.",
+		);
+		// Inside a box with its 1-dot border and 6-dot pad, 106 of the 120 dots are left to offer.
+		const nested = refusal(() => run("<box>\n<hr margin=0,53>\n</box>"));
+		expect(nested).toMatchObject({ code: "invalid_attribute", details: { line: 2, column: 1, detail: "margin" } });
+		expect(nested.message).toMatch(/<hr> takes 106 dots of room beside it, which leaves nothing of the 106 dots it is offered/);
+		expect(() => run("<box>\n<hr margin=0,52>\n</box>")).not.toThrow();
+	});
+
 	it("trims an image on a line of its own down to its ink, and sends the dots that are left", () => {
 		const directive = first("<image margin=-30>framed</image>");
 

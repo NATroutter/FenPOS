@@ -214,6 +214,8 @@ export type Directive =
 			kind: "IMAGE";
 			ref: string;
 			widthPercent: number;
+			/** Where its opening tag was written, so a refusal about the paper can point at it. */
+			sourceColumn: number;
 			/** The room the tag asked for, placed once the image's own height is known. */
 			spacing?: Sides;
 	  }

@@ -20,7 +20,7 @@ use crate::device::settings::{Device, LimitSettings, PrintSettings};
 use crate::encoding::{escpos, validator};
 use crate::enums::{Codepage, Linefeed};
 use crate::markup::images::ImageResolver;
-use crate::markup::model::Line;
+use crate::markup::model::{Directive, Line};
 use crate::markup::{fill, parser, wrap};
 use crate::util::utf16;
 
@@ -296,6 +296,8 @@ fn lay_out(
 
     let mut lines = Vec::with_capacity(parsed.len());
     for (index, line) in parsed.into_iter().enumerate() {
+        require_room_on_the_paper(&line, index + 1, print.columns())?;
+        let line = without_image_insets(line);
         let checked = validator::validate(line, print.codepage(), print.on_unsupported()).map_err(
             |error| PrintRequestError {
                 code: validator::API_CODE,
@@ -317,6 +319,57 @@ fn lay_out(
         }
     }
     Ok(lines)
+}
+
+/// Refuses room beside a block that leaves it none of the paper to print on.
+///
+/// The room the printer can narrow its print area by is bounded by the paper, and an area of no
+/// dots prints nothing at all. A symbol is laid out by the printer, so how wide it comes out is not
+/// known here: an area left narrower than the symbol is the printer's to handle, and it may skip
+/// the symbol. An image's side room is checked as well though it is not used, so the console and
+/// the server refuse the same markup.
+fn require_room_on_the_paper(
+    line: &Line,
+    line_number: usize,
+    columns: u16,
+) -> Result<(), PrintRequestError> {
+    let paper = u32::from(columns) * u32::from(escpos::DOTS_PER_COLUMN);
+    for directive in &line.directives {
+        let (tag, spacing) = match directive {
+            Directive::Qr { spacing, .. } => ("qr", spacing),
+            Directive::Barcode { spacing, .. } => ("barcode", spacing),
+            Directive::Pdf417 { spacing, .. } => ("pdf417", spacing),
+            Directive::Image { spacing, .. } => ("image", spacing),
+            _ => continue,
+        };
+        let beside = u32::from(spacing.left) + u32::from(spacing.right);
+        if beside > 0 && beside >= paper {
+            return Err(PrintRequestError::at_line(
+                "invalid_attribute",
+                line_number,
+                format!(
+                    "This <{tag}> takes {beside} dots of room beside it, which leaves nothing of the \
+                     {paper} dots this device's paper has. Take room off its sides."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Leaves out the room beside an image, keeping the room above and below it.
+///
+/// This agent holds an image only at a share of the whole paper it was synced for, so it cannot
+/// print one at a share of a narrower area, and narrowing the area around a raster sized for the
+/// paper would cut it off.
+fn without_image_insets(mut line: Line) -> Line {
+    for directive in &mut line.directives {
+        if let Directive::Image { spacing, .. } = directive {
+            spacing.left = 0;
+            spacing.right = 0;
+        }
+    }
+    line
 }
 
 /// Checks the printed line count against the limit and returns it.

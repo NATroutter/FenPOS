@@ -242,6 +242,7 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 					kind: "IMAGE",
 					ref: node.ref,
 					widthPercent: node.widthPercent ?? 100,
+					sourceColumn: node.column,
 					...(node.spacing ? { spacing: node.spacing } : {}),
 				});
 				break;

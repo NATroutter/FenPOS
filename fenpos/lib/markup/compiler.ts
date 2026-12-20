@@ -18,7 +18,14 @@ import { flattenLine, needsRaster, splitLines } from "@/lib/markup/flatten";
 import { type ImageSource, imageGeometry, type ResolvedImages } from "@/lib/markup/images";
 import { type Directive, isDirectiveOnly, type Line, type SpanStyle } from "@/lib/markup/model";
 import { normaliseSource, parseDocument, type VariableContext } from "@/lib/markup/parser";
-import { lineSpacing, type Placement, placedLines, placeRaster, placeSymbol } from "@/lib/markup/placement";
+import {
+	lineSpacing,
+	type Placement,
+	placedLines,
+	placeRaster,
+	placeSymbol,
+	requireRoomBeside,
+} from "@/lib/markup/placement";
 import type { ResolvedFonts } from "@/lib/markup/resolve-fonts";
 import { added } from "@/lib/markup/spacing";
 import { wrapLine } from "@/lib/markup/wrapper";
@@ -305,7 +312,7 @@ export function layOut(request: PrintRequest, settings: CompileSettings, limits:
 				continue;
 			}
 			const parsed = flattenLine(top.nodes);
-			requireSymbolsFitThePaper(parsed, top.number, settings.columns);
+			requireBlocksFitThePaper(parsed, top.number, settings.columns);
 			const checked = validateCharset(parsed, settings.codepage, settings.onUnsupported);
 			// After this line no fill remains, which is what lets the wrapper, the wire types and
 			// the agent all stay ignorant of the tag. It runs after the charset check so that an
@@ -597,7 +604,7 @@ export function collectDocumentErrors(
 			const parsed = flattenLine(top.nodes);
 			// Collected alongside the charset failures, so the preview shows an over-wide symbol as a
 			// refusal while it is being written rather than only when the job is submitted.
-			requireSymbolsFitThePaper(parsed, top.number, settings.columns);
+			requireBlocksFitThePaper(parsed, top.number, settings.columns);
 			validateCharset(parsed, settings.codepage, settings.onUnsupported);
 		} catch (error) {
 			const translated = translate(error, top.number);
@@ -613,7 +620,7 @@ export function collectDocumentErrors(
 }
 
 /**
- * Refuses a symbol measured wider than the device's paper.
+ * Refuses a symbol measured wider than the device's paper, and an image whose side room leaves none.
  *
  * **Nothing else in the system says no to this.** A symbol wider than the print head does not come
  * out smaller; it comes out with bars missing off the right edge, and a barcode with bars missing is
@@ -627,17 +634,22 @@ export function collectDocumentErrors(
  * width is measured at a 2:1 bar ratio while the renderers draw 3:1. A warning that does not fire is
  * not a warning.
  *
- * Images are not checked here: `<image>` is bounded to 100% of the paper by the parser, so it cannot
- * reach this state.
+ * An image is a share of whatever paper its side room leaves, so it always fits what is left, and
+ * what is checked for one is only that its side room leaves some.
  *
  * @param line the parsed line
  * @param lineNumber the line of the document it was written on, for the refusal to name
  * @param columns the device's width in printer columns
  * @throws MarkupError naming the tag and its column
  */
-function requireSymbolsFitThePaper(line: Line, lineNumber: number, columns: number): void {
+function requireBlocksFitThePaper(line: Line, lineNumber: number, columns: number): void {
 	const paper = dotWidth(columns);
 	for (const directive of line.directives) {
+		if (directive.kind === "IMAGE") {
+			const beside = added(directive.spacing?.left) + added(directive.spacing?.right);
+			requireRoomBeside("image", beside, paper, "paper", lineNumber, directive.sourceColumn);
+			continue;
+		}
 		if (!("widthDots" in directive)) {
 			continue;
 		}
