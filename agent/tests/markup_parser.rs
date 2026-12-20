@@ -1031,7 +1031,7 @@ fn refuses_room_the_console_has_no_way_to_give() {
     assert_eq!(rule.column, 5);
     assert_eq!(
         rule.message,
-        "<hr> margin applies to a rule drawn inside a block, not to one the printer prints on its own line"
+        "<hr> margin applies to a rule drawn inside a block or in a stored font, not to one the printer prints on its own line"
     );
 
     let text = refused("<text font=b pad=6>a</text>");

@@ -236,7 +236,7 @@ const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 	{
 		tag: "<hr>",
 		margin:
-			"Inside a block only, as room around the drawn rule. On a line of its own the printer prints it, and room is refused.",
+			"Room around a drawn rule: one inside a block, or inside a <text> in a stored font. Anywhere else the printer prints it as characters, and room is refused.",
 		pad: "Added to the margin, under the same rule.",
 	},
 	{

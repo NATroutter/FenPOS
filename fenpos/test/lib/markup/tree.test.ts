@@ -663,9 +663,11 @@ describe("margin and pad", () => {
 
 		expect(refused.code).toBe(MARKUP_ERRORS.invalidAttribute);
 		expect(refused.message).toContain(
-			"<hr> margin applies to a rule drawn inside a block, not to one the printer prints on its own line",
+			"<hr> margin applies to a rule drawn inside a block or in a stored font, not to one the printer prints on its own line",
 		);
 		expect(() => build("<box>\n<hr margin=6>\n</box>")).not.toThrow();
+		expect(() => build("<text font=mono>\n<hr margin=6>\n</text>")).not.toThrow();
+		expect(refusal("<text font=a>\n<hr margin=6>\n</text>").code).toBe(MARKUP_ERRORS.invalidAttribute);
 	});
 
 	it("refuses room around text in the printer's own font", () => {

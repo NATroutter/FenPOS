@@ -1019,13 +1019,14 @@ impl<'a> Parser<'a> {
             }
             Tag::Hr => {
                 // A rule the printer prints as a row of characters has no picture to put room
-                // around. The server can draw one inside a block, and this console has no blocks.
+                // around. The server can draw one inside a block or in a stored font, and this
+                // console has neither.
                 if let Some(name) = Tag::Hr.spacing_written(attributes) {
                     return Err(self.fail(
                         error::INVALID_ATTRIBUTE,
                         attributes.column(name),
                         name,
-                        format!("<hr> {name} applies to a rule drawn inside a block, not to one the printer prints on its own line"),
+                        format!("<hr> {name} applies to a rule drawn inside a block or in a stored font, not to one the printer prints on its own line"),
                     ));
                 }
                 self.claim_line("hr", self.line, column, error::INVALID_RULE_SCOPE);

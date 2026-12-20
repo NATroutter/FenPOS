@@ -1121,6 +1121,13 @@ describe("the room around an element on the wire", () => {
 		expect(heightOf(roomy)).toBe(heightOf(plain) + 24);
 	});
 
+	it("feeds the room around a rule drawn in a stored font, which is a drawn line of its own", () => {
+		const { lines } = run("<text font=mono>\n<hr margin=6,12>\n</text>");
+
+		expect(lines).toHaveLength(1);
+		expect(lines[0].directives[0]).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" }, feedBefore: 6, feedAfter: 6 });
+	});
+
 	it("trims blank rows off a drawn line with a negative margin, and never its ink", () => {
 		const plain = first("<image>icon</image> x");
 		const trimmed = first("<image margin=-240,0>icon</image> x");

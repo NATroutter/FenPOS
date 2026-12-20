@@ -32,7 +32,7 @@ const CASES: ParityCase[] = JSON.parse(readFileSync("../agent/src/test/resources
 
 describe("markup parity cases on the server", () => {
 	it("reads the shared cases", () => {
-		expect(CASES.length).toBe(132);
+		expect(CASES.length).toBe(133);
 	});
 
 	for (const parity of CASES) {

@@ -699,15 +699,15 @@ class DocumentBuilder {
 		const character = (attributes.char as string | undefined) ?? RULE_CHARACTER;
 
 		// A rule on a line of its own is a row of characters the printer prints, which has no picture
-		// to put room around. One inside a block is drawn, and can.
-		if (spacing && this.enclosingRegion() === null) {
+		// to put room around. One inside a block, or in a stored font, is drawn, and can.
+		if (spacing && this.enclosingRegion() === null && !this.inStoredFont()) {
 			const name = spacingWritten(token);
 			throw new MarkupError(
 				MARKUP_ERRORS.invalidAttribute,
 				token.line,
 				attributeColumn(token, name),
 				name,
-				`<hr> ${name} applies to a rule drawn inside a block, not to one the printer prints on its own line`,
+				`<hr> ${name} applies to a rule drawn inside a block or in a stored font, not to one the printer prints on its own line`,
 			);
 		}
 
@@ -1577,6 +1577,14 @@ class DocumentBuilder {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Whether a `<text>` naming a stored font is open around this position. Such a line is drawn into
+	 * dots whatever else is on it, the same test the flattener makes when it picks a line to draw.
+	 */
+	private inStoredFont(): boolean {
+		return this.frames.some((frame) => frame.node?.kind === "scope" && Boolean(frame.node.patch.face));
 	}
 
 	/** Records that something was placed on the line, so it is no longer the fresh one a block owns. */
