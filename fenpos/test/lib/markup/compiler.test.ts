@@ -1253,6 +1253,29 @@ describe("the room around an element on the wire", () => {
 			insetRight: 12,
 		});
 	});
+
+	it.each([
+		["<text font=mono>x <text font=a margin-left=6>y</text></text>", "<text font=mono>x <text font=a>y</text></text>"],
+		["<text font=a margin-left=6>x</text> <image>icon</image>", "<text font=a>x</text> <image>icon</image>"],
+	])("draws the room around the printer's own text on a line drawn as a picture: %s", (roomy, plain) => {
+		const drawn = first(roomy);
+
+		expect(drawn).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" } });
+		expect(drawn).not.toEqual(first(plain));
+	});
+
+	it.each([
+		["<text font=a margin-left=6>a</text>", 1, 14, "margin-left"],
+		["<list>\n<item><text font=b pad=6>a</text></item>\n</list>", 2, 20, "pad"],
+		["<text font=a margin-bottom=6><text font=mono>a</text>\nb</text>", 1, 14, "margin-bottom"],
+	])("refuses room around the printer's own text on a line it prints as characters: %s", (markup, line, column, name) => {
+		const thrown = refusal(() => run(markup));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line, column, detail: name } });
+		expect(thrown.message).toBe(
+			`<text> ${name} applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters`,
+		);
+	});
 });
 
 /** The wire the six legacy elements above compiled to before `data` became one string. */

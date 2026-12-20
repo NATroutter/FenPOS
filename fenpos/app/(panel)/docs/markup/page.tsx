@@ -257,7 +257,7 @@ const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 	{
 		tag: "<text>",
 		margin:
-			"Room around the drawn text. Always in a stored font. In the printer's own a and b only inside a block, where they are drawn: anywhere else the printer sets them as characters, and room is refused.",
+			"Room around the drawn text. Always in a stored font. In the printer's own a and b wherever the line is drawn as a picture: inside a block, inside a <text> in a stored font, or on a line that also holds a block, a checkbox, an image beside text or more than one image. On a line the printer prints as characters, room is refused.",
 		pad: "Added to the margin.",
 	},
 	{

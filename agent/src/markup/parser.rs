@@ -582,15 +582,16 @@ impl<'a> Parser<'a> {
                     "<text> size applies to a stored font, not to the printer's own",
                 ));
             }
-            // The server draws the printer's own faces inside a block, where room around them
-            // means something. This console has no blocks, so here it is always refused.
+            // The server draws a line as a picture when it holds a block, a stored font or an
+            // image beside text, and room around the printer's own faces means something there.
+            // This console prints every line it reads as characters, so here it is always refused.
             if let Some(name) = Tag::Text.spacing_written(attributes) {
                 return Err(self.fail(
                     error::INVALID_ATTRIBUTE,
                     attributes.column(name),
                     name,
                     format!(
-                        "<text> {name} applies to a stored font, or to the printer's own inside a block, where it is drawn"
+                        "<text> {name} applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters"
                     ),
                 ));
             }

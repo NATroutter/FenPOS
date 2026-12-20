@@ -1038,6 +1038,12 @@ fn refuses_room_the_console_has_no_way_to_give() {
     assert_eq!(text.column, 14);
     assert_eq!(
         text.message,
-        "<text> pad applies to a stored font, or to the printer's own inside a block, where it is drawn"
+        "<text> pad applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters"
     );
+
+    // The server draws a line holding an image beside text, but this console prints the text as
+    // characters, so the room is refused here before the image is read.
+    let beside = refused("<text font=a margin=6>x</text> <image>logo</image>");
+    assert_eq!(beside.column, 14);
+    assert_eq!(beside.detail.as_deref(), Some("margin"));
 }

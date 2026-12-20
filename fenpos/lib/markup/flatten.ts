@@ -15,10 +15,11 @@ import type { Sides } from "@/lib/markup/spacing";
 /**
  * Turns a document's tree into the printed lines the compiler and the renderer already understand.
  *
- * The tree says what the document is; this says what each line of it prints. Nothing is checked
- * here — every shape rule was settled while the tree was built — so the only decisions left are
+ * The tree says what the document is; this says what each line of it prints. Nearly nothing is
+ * checked here (every shape rule was settled while the tree was built), so the decisions left are
  * arithmetic ones: which line a node belongs to, what style the scopes above it resolve to, and how
- * many dots a symbol takes.
+ * many dots a symbol takes. The one rule left for here is room around the printer's own text, which
+ * depends on whether the whole line is drawn, and only a whole line can say.
  *
  * Measuring is the one thing this stage does that the tree cannot. A symbol's size needs an encoder,
  * and the same tree is built wherever markup is parsed while only the server can encode, so the
@@ -215,6 +216,7 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 				});
 				break;
 			case "scope":
+				requireNoRoom(node);
 				walk(node.children, { ...style, ...node.patch }, line);
 				break;
 			case "align":
@@ -257,6 +259,30 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 				throw new Error("splitLines removes every break");
 		}
 	}
+}
+
+/**
+ * Refuses room around the printer's own text on a line the printer prints as characters.
+ *
+ * Room is room in a picture of the line, and this line is sent as character codes, so there is
+ * nothing to put it around. Only the sides this line's part of the text takes count: text spanning
+ * lines takes its top on its first line and its bottom on its last.
+ *
+ * @param node a scope on a native line
+ * @throws MarkupError naming the first `margin` or `pad` attribute the tag wrote
+ */
+function requireNoRoom(node: Extract<Node, { kind: "scope" }>): void {
+	const written = node.spacingWritten;
+	if (!written || !node.spacing || Object.values(node.spacing).every((side) => side === null)) {
+		return;
+	}
+	throw new MarkupError(
+		MARKUP_ERRORS.invalidAttribute,
+		node.line,
+		written.column,
+		written.name,
+		`<text> ${written.name} applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters`,
+	);
 }
 
 /**

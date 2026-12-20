@@ -98,8 +98,15 @@ export interface ScopeNode extends Located {
 	tag: ScopeTag;
 	patch: Partial<SpanStyle>;
 	children: Node[];
-	/** The room <text> asked for around what it encloses, when it draws in a stored font. */
+	/** The room <text> asked for around what it encloses. */
 	spacing?: Sides;
+	/**
+	 * The first room attribute a `<text>` in the printer's own face wrote, and its column.
+	 *
+	 * That room exists only where the line is drawn as a picture, which is not known until the whole
+	 * line is, so a line the printer prints as characters is refused when it is flattened, naming this.
+	 */
+	spacingWritten?: { name: string; column: number };
 }
 
 /** An alignment tag and the lines it owns. */

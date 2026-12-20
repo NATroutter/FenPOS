@@ -676,15 +676,12 @@ describe("margin and pad", () => {
 		expect(refusal("<text font=a>\n<hr margin=6>\n</text>").code).toBe(MARKUP_ERRORS.invalidAttribute);
 	});
 
-	it("refuses room around text the printer prints in its own font", () => {
-		const refused = refusal("<text font=a margin-left=6>x</text>");
+	it("keeps the first room attribute around the printer's own text for the line to refuse if it is not drawn", () => {
+		const [scope] = build("<text font=a pad-top=0 margin-left=6>x</text>").nodes as { spacingWritten?: unknown }[];
+		const [stored] = build("<text font=mono size=24 margin=6>x</text>").nodes as { spacingWritten?: unknown }[];
 
-		expect(refused.code).toBe(MARKUP_ERRORS.invalidAttribute);
-		expect(refused.column).toBe(14);
-		expect(refused.message).toBe(
-			"<text> margin-left applies to a stored font, or to the printer's own inside a block, where it is drawn",
-		);
-		expect(() => build("<text font=mono size=24 margin=6>x</text>")).not.toThrow();
+		expect(scope.spacingWritten).toEqual({ name: "margin-left", column: 24 });
+		expect(stored).not.toHaveProperty("spacingWritten");
 	});
 
 	it("takes room around text in the printer's own font inside a block, where it is drawn", () => {

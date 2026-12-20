@@ -453,9 +453,6 @@ class DocumentBuilder {
 		// a pad has no border of its own to pad inside of, so there the pad is more room outside, on top
 		// of the margin.
 		const spacing = outsideSpacing(attributes, tag.name === "box" || tag.name === "table");
-		if (spacing && tag.name === "text") {
-			this.requireDrawnText(token, attributes);
-		}
 		this.requirePlacement(tag, token.line, token.column);
 
 		if (isContentTag(tag.name)) {
@@ -517,39 +514,22 @@ class DocumentBuilder {
 		}
 	}
 
-	/**
-	 * Refuses room around text the printer prints in its own face.
-	 *
-	 * Room is room in a picture of the line. A stored font is always drawn into one, and the
-	 * printer's own faces are drawn only inside a block. Anywhere else the printer sets the text
-	 * itself, as characters, and there is nothing to put room around.
-	 *
-	 * @throws MarkupError naming the first `margin` or `pad` attribute written
-	 */
-	private requireDrawnText(token: OpenToken, attributes: Attributes): void {
-		if (!Font.is((attributes.font as string).toUpperCase()) || this.enclosingRegion() !== null) {
-			return;
-		}
-		const name = spacingWritten(token);
-		throw new MarkupError(
-			MARKUP_ERRORS.invalidAttribute,
-			token.line,
-			attributeColumn(token, name),
-			name,
-			`<text> ${name} applies to a stored font, or to the printer's own inside a block, where it is drawn`,
-		);
-	}
-
 	private openScope(tag: Tag, scope: ScopeTag, token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
+		const patch = this.stylePatch(scope, token, attributes);
+		// Room around the printer's own face is room in a picture of the line, so whether it is
+		// honoured depends on what else the line holds. Kept here for the refusal of a line that turns
+		// out to print as characters.
+		const name = spacing && patch.face === null ? spacingWritten(token) : null;
 		this.enter(tag, token, {
 			kind: "scope",
 			tag: scope,
-			patch: this.stylePatch(scope, token, attributes),
+			patch,
 			line: token.line,
 			column: token.column,
 			children: [],
 			...(spacing ? { spacing } : {}),
+			...(name === null ? {} : { spacingWritten: { name, column: attributeColumn(token, name) } }),
 		});
 	}
 
