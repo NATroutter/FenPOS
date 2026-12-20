@@ -294,6 +294,26 @@ function thrownBy(call: () => unknown): unknown {
 }
 
 describe("TableNode", () => {
+	it("insets every cell by its pad in dots, side by side, and by 6 when it is left off", () => {
+		const table = (pad: string) => drawn(`<table ${pad}>\n<row><cell>A</cell></row>\n</table>`);
+
+		expect(table("").heightDots).toBe(24 + 2 + 2 * 6);
+		expect(table("pad=0").heightDots).toBe(24 + 2);
+		expect(table("pad=0,0,30,0").heightDots).toBe(24 + 2 + 30);
+		// The first ink right of the table's left border, on the rows between its top and bottom ones.
+		const textLeft = (raster: ReturnType<typeof drawn>) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 1; x < raster.widthDots; x++) {
+				for (let y = 1; y < raster.heightDots - 1; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		expect(textLeft(table("pad=0 pad-left=40"))).toBe(textLeft(table("pad=0")) + 40);
+	});
+
 	it("draws a grid with equal columns", () => {
 		const raster = renderRasterLine(
 			parseDocument(

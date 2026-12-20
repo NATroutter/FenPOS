@@ -449,9 +449,10 @@ class DocumentBuilder {
 		}
 
 		const attributes = readAttributes(tag.name, token.attributes, tag.attributes, token.line, token.column);
-		// A box pads inside its border. Everything else that takes a pad has no border of its own to
-		// pad inside of, so there the pad is more room outside, on top of the margin.
-		const spacing = outsideSpacing(attributes, tag.name === "box");
+		// A box pads inside its border and a table inside each of its cells. Everything else that takes
+		// a pad has no border of its own to pad inside of, so there the pad is more room outside, on top
+		// of the margin.
+		const spacing = outsideSpacing(attributes, tag.name === "box" || tag.name === "table");
 		if (spacing && tag.name === "text") {
 			this.requireDrawnText(token, attributes);
 		}

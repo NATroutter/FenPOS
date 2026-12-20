@@ -219,8 +219,8 @@ const LAYOUT_ATTRIBUTES: { tag: string; attribute: string; values: string; fallb
 /**
  * Every tag that takes `margin` and `pad`, and what the two mean on it.
  *
- * `pad` is room inside a border, and only `box` draws one to be inside of, so everywhere else it is
- * room outside the ink, added to the margin.
+ * `pad` is room inside a border: inside a box's own, and inside each of a table's cells. No other tag
+ * draws one to be inside of, so everywhere else it is room outside the ink, added to the margin.
  */
 const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 	{
@@ -229,9 +229,14 @@ const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 		pad: "Room between its border and what it holds. 6 dots a side when left off.",
 	},
 	{
-		tag: "<table>, <chart>, <bar>",
+		tag: "<table>",
+		margin: "Room outside its border. Side room narrows the table, and its width is a share of what is left.",
+		pad: "Room inside every cell, between its rules and what it holds. 6 dots a side when left off.",
+	},
+	{
+		tag: "<chart>, <bar>",
 		margin: "Room outside the drawing. Side room narrows it, and its width is a share of what is left.",
-		pad: "Added to the margin. A table's cells keep their own 6 dots.",
+		pad: "Added to the margin.",
 	},
 	{
 		tag: "<hr>",
@@ -935,9 +940,10 @@ export default async function MarkupDocsPage() {
 								</P>
 
 								<P>
-									Only <Mono>&lt;box&gt;</Mono> draws a border with an inside to pad. On every other tag{" "}
-									<Mono>pad</Mono> is room outside the ink as well, added to the margin, so <Mono>margin=6 pad=6</Mono>{" "}
-									on a QR code is 12 dots a side.
+									Only <Mono>&lt;box&gt;</Mono> and <Mono>&lt;table&gt;</Mono> draw a border with an inside to pad. A
+									box pads inside its own border and a table inside every one of its cells, 6 dots a side when{" "}
+									<Mono>pad</Mono> is left off. On every other tag <Mono>pad</Mono> is room outside the ink as well,
+									added to the margin, so <Mono>margin=6 pad=6</Mono> on a QR code is 12 dots a side.
 								</P>
 
 								<P>

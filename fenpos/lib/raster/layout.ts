@@ -463,10 +463,21 @@ type BorderKind = "single" | "double" | "thick" | "none";
 const BORDER_INSET: Record<BorderKind, number> = { single: 1, double: 4, thick: 3, none: 0 };
 
 /**
- * Dots of room inside a table cell on every side, and inside a box's border on any side its `pad`
- * leaves alone: half a character cell.
+ * Dots of room inside a box's border, and inside every cell of a table, on any side the `pad` of the
+ * box or the table leaves alone: half a character cell.
  */
 const PAD_UNIT_DOTS = 6;
+
+/** The room a `pad` asks for on each side, with the half cell on any side it leaves alone. */
+function padding(node: BlockNode): Record<Side, number> {
+	const pad = readSides(node.attributes, PAD);
+	return {
+		top: pad.top ?? PAD_UNIT_DOTS,
+		right: pad.right ?? PAD_UNIT_DOTS,
+		bottom: pad.bottom ?? PAD_UNIT_DOTS,
+		left: pad.left ?? PAD_UNIT_DOTS,
+	};
+}
 
 /**
  * A framed region: a border drawn around the flow it encloses, with padding between the two.
@@ -487,13 +498,13 @@ class BoxNode implements LayoutNode {
 	) {
 		this.widthPercent = (node.attributes.width as number | undefined) ?? 100;
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
-		const pad = readSides(node.attributes, PAD);
+		const pad = padding(node);
 		const border = BORDER_INSET[this.border];
 		this.inset = {
-			top: border + (pad.top ?? PAD_UNIT_DOTS),
-			right: border + (pad.right ?? PAD_UNIT_DOTS),
-			bottom: border + (pad.bottom ?? PAD_UNIT_DOTS),
-			left: border + (pad.left ?? PAD_UNIT_DOTS),
+			top: border + pad.top,
+			right: border + pad.right,
+			bottom: border + pad.bottom,
+			left: border + pad.left,
 		};
 	}
 
@@ -594,6 +605,8 @@ class TableNode implements LayoutNode {
 	private readonly widthPercent: number;
 	private readonly border: BorderKind;
 	private readonly group: number | null;
+	/** The room inside every cell, between its rules and its content. */
+	private readonly pad: Record<Side, number>;
 	private readonly rows: TableCell[][];
 	private readonly columnCount: number;
 	private measuredAt = -1;
@@ -603,6 +616,7 @@ class TableNode implements LayoutNode {
 		this.widthPercent = (node.attributes.width as number | undefined) ?? 100;
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
 		this.group = (node.attributes.group as number | undefined) ?? null;
+		this.pad = padding(node);
 		this.rows = childBlocks(node, "row").map((row) =>
 			childBlocks(row, "cell").map((cell) => ({
 				flow: buildFlow(cell.children, context, cellAlign(cell), 0, true),
@@ -637,7 +651,7 @@ class TableNode implements LayoutNode {
 			for (let column = 0; column < this.columnCount; column++) {
 				const cell = row[column];
 				if (cell) {
-					paintCell(canvas, cell, cellLeft, cellTop, grid.columns[column], grid.rows[index]);
+					paintCell(canvas, cell, cellLeft, cellTop, grid.columns[column], grid.rows[index], this.pad);
 				}
 				cellLeft += grid.columns[column];
 			}
@@ -684,10 +698,12 @@ class TableNode implements LayoutNode {
 		const rows = this.rows.map(
 			(row) =>
 				row.reduce(
-					(tallest, cell, index) => Math.max(tallest, cell.flow.measure(cellWidth(columns[index] ?? 0)).height),
+					(tallest, cell, index) =>
+						Math.max(tallest, cell.flow.measure(cellWidth(columns[index] ?? 0, this.pad)).height),
 					0,
 				) +
-				2 * PAD_UNIT_DOTS,
+				this.pad.top +
+				this.pad.bottom,
 		);
 
 		return {
@@ -829,9 +845,9 @@ function cellAlign(cell: BlockNode): Align {
 	return ((cell.attributes.align as string | undefined) ?? "left").toUpperCase() as Align;
 }
 
-/** The dots a cell's content has, once a half-cell of padding is charged on each side. */
-function cellWidth(columnWidth: number): number {
-	return Math.max(0, columnWidth - 2 * PAD_UNIT_DOTS);
+/** The dots a cell's content has, once its pad is charged on each side. */
+function cellWidth(columnWidth: number, pad: Record<Side, number>): number {
+	return Math.max(0, columnWidth - pad.left - pad.right);
 }
 
 function total(values: number[]): number {
@@ -866,11 +882,19 @@ function tracks(sizes: number[], start: number, gap: number): Rule[] {
  * once the flow has drawn turns its dots into the unlit ones — white text, on the black the rest
  * of the fill left standing.
  */
-function paintCell(canvas: Canvas, cell: TableCell, x: number, y: number, width: number, height: number): void {
-	const innerX = x + PAD_UNIT_DOTS;
-	const innerY = y + PAD_UNIT_DOTS;
-	const innerWidth = cellWidth(width);
-	const innerHeight = Math.max(0, height - 2 * PAD_UNIT_DOTS);
+function paintCell(
+	canvas: Canvas,
+	cell: TableCell,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	pad: Record<Side, number>,
+): void {
+	const innerX = x + pad.left;
+	const innerY = y + pad.top;
+	const innerWidth = cellWidth(width, pad);
+	const innerHeight = Math.max(0, height - pad.top - pad.bottom);
 
 	if (cell.shade === "light" || cell.shade === "dark") {
 		canvas.fill(x, y, width, height, cell.shade);

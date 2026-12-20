@@ -648,6 +648,12 @@ describe("margin and pad", () => {
 	it("adds a pad to a margin on an element with no border, and keeps a box's pad inside", () => {
 		expect(spacingOf("<qr margin=6 pad=12>x</qr>")).toEqual({ top: 18, right: 18, bottom: 18, left: 18 });
 		expect(spacingOf("<box margin=6 pad=12>\nx\n</box>")).toEqual({ top: 6, right: 6, bottom: 6, left: 6 });
+		expect(spacingOf("<table margin=6 pad=12>\n<row><cell>x</cell></row>\n</table>")).toEqual({
+			top: 6,
+			right: 6,
+			bottom: 6,
+			left: 6,
+		});
 	});
 
 	it("refuses a value out of range or a shorthand of more than four", () => {

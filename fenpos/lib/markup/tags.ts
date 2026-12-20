@@ -224,7 +224,7 @@ export const TAGS: Record<string, Tag> = {
 		kind: "PAIRED",
 		attributes: { width: PERCENT, border: BORDER, ...SPACING },
 	},
-	/** A grid of rows and cells. */
+	/** A grid of rows and cells, each cell's content `pad` dots inside its rules. */
 	table: {
 		name: "table",
 		kind: "PAIRED",
