@@ -75,7 +75,7 @@ function splitAtBreaks(nodes: Node[], firstNumber: number): TopLine[] {
 				if (index > 0) {
 					lines.push(blankLine(part.number));
 				}
-				current().nodes.push({ ...node, children: part.nodes });
+				current().nodes.push({ ...node, children: part.nodes, ...spanSpacing(node, index, inner.length) });
 				// Carried out of the recursion: a list inside an `<align>` still hangs its wrapped rows
 				// under its own text, and the wrapper is handed the line rather than the tree.
 				current().indent = part.indent;
@@ -98,6 +98,29 @@ function splitAtBreaks(nodes: Node[], firstNumber: number): TopLine[] {
 		current().nodes.push(node);
 	}
 	return lines;
+}
+
+/**
+ * The room one line of a scope that spans lines takes, the way CSS puts a margin around a block:
+ * the top above its first line, the bottom below its last, and the left and right beside every
+ * line it covers.
+ *
+ * @param node the scope, align or wrap being copied onto a line
+ * @param index which of its lines this is
+ * @param count how many lines it covers
+ * @returns the room for this line's copy, or nothing to change when the node takes no room
+ */
+function spanSpacing(node: Node, index: number, count: number): { spacing?: Sides } {
+	if (node.kind !== "scope" || !node.spacing || count === 1) {
+		return {};
+	}
+	return {
+		spacing: {
+			...node.spacing,
+			top: index === 0 ? node.spacing.top : null,
+			bottom: index === count - 1 ? node.spacing.bottom : null,
+		},
+	};
 }
 
 function blankLine(number: number): TopLine {

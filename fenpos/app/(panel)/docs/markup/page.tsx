@@ -957,6 +957,13 @@ export default async function MarkupDocsPage() {
 								</P>
 
 								<P>
+									<strong className="font-medium text-foreground">Text over several lines is one block.</strong> A{" "}
+									<Mono>&lt;text&gt;</Mono> that spans lines takes its room the way a CSS block does: the top above its
+									first line, the bottom below its last, and the left and right beside every line it covers. A row the
+									server wraps a long line onto is not one of those lines, and starts without the left room.
+								</P>
+
+								<P>
 									Room to the left and right of a block narrows it, and its alignment and its <Mono>width</Mono> apply
 									inside what is left. A QR code, a barcode, a PDF417 and an image on a line of their own are narrowed
 									by the printer itself, which sets its print area in from each side while the block prints and back

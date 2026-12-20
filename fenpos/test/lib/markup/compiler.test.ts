@@ -1121,6 +1121,18 @@ describe("the room around an element on the wire", () => {
 		expect(heightOf(roomy)).toBe(heightOf(plain) + 24);
 	});
 
+	it("feeds the top of text spanning lines above its first line only, and the bottom below its last", () => {
+		const { lines } = run("<text font=mono size=24 margin=12,6,18>A\nB\nC</text>");
+		const heightOf = (directive: (typeof lines)[number]["directives"][number]) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+		const [first, middle, last] = lines.map((line) => line.directives[0]);
+
+		expect(lines).toHaveLength(3);
+		expect(first).toMatchObject({ feedBefore: 12, feedAfter: (30 - ((12 + heightOf(first)) % 30)) % 30 });
+		expect(middle).toMatchObject({ feedBefore: 0, feedAfter: (30 - (heightOf(middle) % 30)) % 30 });
+		expect(last).toMatchObject({ feedBefore: 0, feedAfter: 18 });
+	});
+
 	it("feeds the room around a rule drawn in a stored font, which is a drawn line of its own", () => {
 		const { lines } = run("<text font=mono>\n<hr margin=6,12>\n</text>");
 

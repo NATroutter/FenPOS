@@ -118,17 +118,38 @@ export function buildFlow(
 		}
 	};
 
-	// Room beside an inline element, as a gap either side of it. Room above and below it goes on the
-	// row it lands on, and only inside a block: at the top of a line the printer feeds it.
+	// Room beside an inline element, as a gap either side of it. The room above goes on the row the
+	// element starts on and the room below on the row it ends on, and only inside a block: at the top
+	// of a line the printer feeds it.
 	const gap = (spacing: Sides | undefined, edge: "before" | "after"): void => {
 		if (!spacing) {
 			return;
 		}
 		const dots = (edge === "before" ? spacing.left : spacing.right) ?? 0;
-		const above = nested ? added(spacing.top) : 0;
-		const below = nested ? added(spacing.bottom) : 0;
+		const above = nested && edge === "before" ? added(spacing.top) : 0;
+		const below = nested && edge === "after" ? added(spacing.bottom) : 0;
 		if (dots !== 0 || above > 0 || below > 0) {
 			items.push({ kind: "gap", dots, edge, above, below });
+		}
+	};
+
+	// The scopes with room that are open where the walk is, outermost first. A scope that spans lines
+	// is a block in CSS terms: its left and right are beside every line it covers, not only beside
+	// its first and last, so a break inside one closes the row with the right and opens the next with
+	// the left.
+	const spanning: Sides[] = [];
+	// The left room owed to the next row, given once something is placed on it, so a blank line
+	// inside the scope stays one blank row.
+	let owedLeft: Sides[] = [];
+	const settle = (): void => {
+		for (const spacing of owedLeft) {
+			sideGap(spacing.left, "before");
+		}
+		owedLeft = [];
+	};
+	const sideGap = (dots: number | null, edge: "before" | "after"): void => {
+		if (dots !== null && dots !== 0) {
+			items.push({ kind: "gap", dots, edge, above: 0, below: 0 });
 		}
 	};
 
@@ -137,6 +158,7 @@ export function buildFlow(
 			switch (node.kind) {
 				case "text":
 					previousWasBreak = false;
+					settle();
 					items.push({
 						kind: "run",
 						text: node.text,
@@ -147,10 +169,12 @@ export function buildFlow(
 					break;
 				case "fill":
 					previousWasBreak = false;
+					settle();
 					items.push({ kind: "fill", character: node.character, style, column: node.column });
 					break;
 				case "image":
 					previousWasBreak = false;
+					settle();
 					gap(node.spacing, "before");
 					items.push({ kind: "image", raster: rasterFor(node, context) });
 					gap(node.spacing, "after");
@@ -159,13 +183,22 @@ export function buildFlow(
 				// sits in the row of glyphs, so the words it labels stay beside it rather than below.
 				case "check":
 					previousWasBreak = false;
+					settle();
 					gap(node.spacing, "before");
 					items.push({ kind: "check", checked: node.checked, style });
 					gap(node.spacing, "after");
 					break;
 				case "scope":
+					if (!node.spacing) {
+						visit(node.children, { ...style, ...node.patch }, align, wrap);
+						break;
+					}
+					settle();
 					gap(node.spacing, "before");
+					spanning.push(node.spacing);
 					visit(node.children, { ...style, ...node.patch }, align, wrap);
+					spanning.pop();
+					owedLeft = owedLeft.filter((owed) => owed !== node.spacing);
 					gap(node.spacing, "after");
 					break;
 				case "align":
@@ -229,7 +262,15 @@ export function buildFlow(
 					if (previousWasBreak) {
 						children.push({ node: blankRowNode(context.typeface(style).cellHeight), align: "LEFT" });
 					}
+					// The row a spanning scope's line ends on takes its right room, innermost scope first,
+					// and the next row it has something on takes the left room, outermost first.
+					if (items.length > 0) {
+						for (const spacing of [...spanning].reverse()) {
+							sideGap(spacing.right, "after");
+						}
+					}
 					closeSequence(align, wrap);
+					owedLeft = [...spanning];
 					previousWasBreak = true;
 					break;
 			}

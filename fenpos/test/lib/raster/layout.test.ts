@@ -180,6 +180,35 @@ describe("the room around a drawn element", () => {
 		expect(moved?.left).toBe((plain?.left ?? 0) + 24);
 	});
 
+	it("puts the top of text spanning lines in a block above its first row and the bottom below its last", () => {
+		const plain = drawn("<box border=none pad=0>\n<text font=a>A\nB</text>\n</box>");
+		const roomy = drawn("<box border=none pad=0>\n<text font=a margin=12,0,18>A\nB</text>\n</box>");
+
+		expect(roomy.heightDots).toBe(plain.heightDots + 12 + 18);
+		expect(drawn("<box border=none pad=0>\n<text font=a margin=12,0,18>\nA\nB\n</text>\n</box>").heightDots).toBe(
+			roomy.heightDots,
+		);
+	});
+
+	it("moves every line of text spanning lines in a block by its left margin, as a block's margin does", () => {
+		const leftInk = (raster: ReturnType<typeof drawn>, top: number, bottom: number) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 0; x < raster.widthDots; x++) {
+				for (let y = top; y < bottom; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		const plain = drawn("<box border=none pad=0>\n<text font=a>A\nA</text>\n</box>");
+		const moved = drawn("<box border=none pad=0>\n<text font=a margin-left=24>A\nA</text>\n</box>");
+
+		expect(moved.heightDots).toBe(plain.heightDots);
+		expect(leftInk(moved, 0, 24)).toBe(leftInk(plain, 0, 24) + 24);
+		expect(leftInk(moved, 24, 48)).toBe(leftInk(plain, 24, 48) + 24);
+	});
+
 	it("adds a pad to a margin on an element with no border", () => {
 		const both = inkBounds(drawn("<bar value=100 margin-left=12 pad-left=12>"));
 
