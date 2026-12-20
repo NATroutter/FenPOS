@@ -45,10 +45,20 @@ export interface BlockRoom {
  * leaving a descender's worth of paper under it that nothing prints on.
  *
  * @param room the block's measured room, carrying the paper it takes
- * @param lineHeightPx the preview's own line height
+ * @param lineHeight the preview's own line height, as a CSS length
  */
-export function blockBoxStyle(room: BlockRoom, lineHeightPx: number): CSSProperties {
-	return { height: `${room.paperLines * lineHeightPx}px`, lineHeight: 0 };
+export function blockBoxStyle(room: BlockRoom, lineHeight: string): CSSProperties {
+	return { height: lines(room.paperLines, lineHeight), lineHeight: 0 };
+}
+
+/**
+ * A number of the preview's lines as one CSS length.
+ *
+ * @param count how many lines, which may be a fraction of one
+ * @param lineHeight the preview's own line height, as a CSS length
+ */
+export function lines(count: number, lineHeight: string): string {
+	return `calc(${count} * ${lineHeight})`;
 }
 
 /**
@@ -60,13 +70,13 @@ export function blockBoxStyle(room: BlockRoom, lineHeightPx: number): CSSPropert
  * and both come to the same position. Whatever is left below the picture is the feed after.
  *
  * @param room the feeds and insets the compile measured
- * @param lineHeightPx the preview's own line height
+ * @param lineHeight the preview's own line height, as a CSS length
  * @returns the style for the picture, empty when there is no room to show
  */
-export function placementStyle(room: BlockRoom, lineHeightPx: number): CSSProperties {
+export function placementStyle(room: BlockRoom, lineHeight: string): CSSProperties {
 	const style: CSSProperties = {};
 	if (room.feedBeforeLines > 0) {
-		style.marginTop = `${room.feedBeforeLines * lineHeightPx}px`;
+		style.marginTop = lines(room.feedBeforeLines, lineHeight);
 	}
 	if (room.insetLeftFraction > 0) {
 		style.marginLeft = `${room.insetLeftFraction * 100}%`;

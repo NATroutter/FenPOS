@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { bundledLogoRaster } from "@/lib/assets/bundled-logo";
 import { rasterToPngDataUrl } from "@/lib/assets/preview";
 import { prisma } from "@/lib/db";
+import { tagByName } from "@/lib/markup/tags";
 
 // The session guard redirects, and a redirect is not what this file is about. Everything
 // downstream of it is the real pipeline against the real database.
@@ -149,6 +150,21 @@ function ruler(columns: number): string {
 }
 
 /**
+ * The grid examples' top and bottom cell pad, copied from the module for the same reason
+ * {@link ruler} is: the module is read as text here, so its helpers are evaluated by a copy.
+ */
+function squareCellPad(columns: number, across: number, inset: number): number {
+	const cellWidth = (columns * 12 - 2 * inset) / across;
+	return Math.max(0, Math.round((cellWidth - 24 - 1) / 2));
+}
+
+/** A PNG data URI's pixel size, read from its header. */
+function pngSize(dataUrl: string): { width: number; height: number } {
+	const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+	return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+/**
  * The example's elements, read out of the module's source and evaluated for a device.
  *
  * The module is a client component and importing it into a Node test would drag in the editor; the
@@ -187,6 +203,9 @@ function exampleElements(
 			return (quoted as RegExpExecArray)[2]
 				.replaceAll("${device.deviceName}", device.deviceName)
 				.replaceAll("${device.columns}", String(device.columns))
+				.replace(/\$\{squareCellPad\(device\.columns, (\d+), (\d+)\)\}/g, (_, across: string, inset: string) =>
+					String(squareCellPad(device.columns, Number(across), Number(inset))),
+				)
 				.replaceAll("${device.codepage}", device.codepage)
 				.replaceAll("${BUNDLED_LOGO}", tsConstant("BUNDLED_LOGO"));
 		});
@@ -198,22 +217,27 @@ function exampleLabels(): string[] {
 }
 
 /**
- * Just the `INSERT_CHOICES` array, for the checks that go looking for insert menu entries by label.
+ * Just the `RIBBON_TABS` array of the toolbar, for the checks that go looking for its buttons.
  *
- * Narrowed the same way {@link EXAMPLES_SOURCE} is, and for the same reason: `label:` is not unique
- * to this array, so a whole-module scan would pick up the Size, Font and Align menus too.
+ * Read as text for the same reason the module above is: what is checked is what the toolbar offers,
+ * not whether a client component can be mounted here.
  */
-const INSERT_CHOICES_SOURCE = (() => {
-	const from = MARKUP_TOOL.indexOf("const INSERT_CHOICES: TagChoice[] = [");
-	const to = MARKUP_TOOL.indexOf("\n];", from);
-	expect(from, "the INSERT_CHOICES array has been renamed or removed").toBeGreaterThan(-1);
+const RIBBON_SOURCE = (() => {
+	const source = readFileSync("app/(panel)/tools/markup-ribbon.tsx", "utf8");
+	const from = source.indexOf("export const RIBBON_TABS: RibbonTab[] = [");
+	const to = source.indexOf("\n];", from);
+	expect(from, "the RIBBON_TABS array has been renamed or removed").toBeGreaterThan(-1);
 	expect(to).toBeGreaterThan(from);
-	return MARKUP_TOOL.slice(from, to);
+	return source.slice(from, to);
 })();
 
-/** Every label the Insert menu offers, read out in the order the module defines them. */
-function insertChoiceLabels(): string[] {
-	return [...INSERT_CHOICES_SOURCE.matchAll(/label: "([^"]*)"/g)].map((match) => match[1]);
+/** Every button the toolbar offers, as its label, its tag and what it asks for first. */
+function ribbonActions(): { label: string; tag: string; prompt?: string }[] {
+	return [
+		...RIBBON_SOURCE.matchAll(
+			/label: "([^"]*)",\s*tag: "([^"]*)"(?:,\s*(?:attributes: \{[^}]*\},\s*)?prompt: "([^"]*)")?/g,
+		),
+	].map((match) => ({ label: match[1], tag: match[2], prompt: match[3] }));
 }
 
 /**
@@ -317,12 +341,59 @@ describe("the Device test page example", () => {
 	});
 });
 
-describe("the insert menu", () => {
-	it("offers the block, chart, gauge and font entries", () => {
-		const labels = insertChoiceLabels();
+describe("the toolbar ribbon", () => {
+	it("offers every element the toolbar used to, somewhere on one of its tabs", () => {
+		const labels = ribbonActions().map((action) => action.label);
 
-		for (const label of ["Box", "Table", "Chart", "Gauge", "Font"]) {
-			expect(labels, `"${label}" is missing from the insert menu`).toContain(label);
+		for (const label of [
+			"Bold",
+			"Underline",
+			"Invert",
+			"Font",
+			"Wide",
+			"Tall",
+			"Double",
+			"Triple",
+			"Wrap",
+			"No wrap",
+			"Left",
+			"Centre",
+			"Right",
+			"Box",
+			"Table",
+			"Rule",
+			"Fill",
+			"List",
+			"Checkbox",
+			"Image",
+			"Chart",
+			"Gauge",
+			"Variable",
+			"QR code",
+			"Barcode",
+			"PDF417",
+			"Feed",
+			"Cut",
+			"Cash drawer",
+		]) {
+			expect(labels, `"${label}" is missing from the toolbar`).toContain(label);
+		}
+	});
+
+	it("writes only tags the language has, and asks only through dialogs that exist", () => {
+		const dialog = readFileSync("app/(panel)/tools/insert-dialog.tsx", "utf8");
+		const actions = ribbonActions();
+		expect(actions.length).toBeGreaterThan(20);
+
+		for (const { label, tag, prompt } of actions) {
+			if (tag !== "variable") {
+				expect(tagByName(tag), `"${label}" writes <${tag}>, which is not a tag`).toBeDefined();
+			}
+			if (prompt !== undefined) {
+				expect(dialog, `"${label}" asks through "${prompt}", which the insert dialog has no prompt for`).toMatch(
+					new RegExp(`\\n\\t${prompt}: \\{\\s*title:`),
+				);
+			}
 		}
 	});
 
@@ -367,5 +438,37 @@ describe("every example", () => {
 
 			expect(result.errors, `"${label}" failed to compile: ${JSON.stringify(result.errors)}`).toEqual([]);
 		}
+	});
+});
+
+describe("the grid examples", () => {
+	it("copies the module's cell pad, so the grid compiled here is the one the menu loads", () => {
+		expect(MARKUP_TOOL).toContain("const cellWidth = (columns * 12 - 2 * inset) / across;");
+		expect(MARKUP_TOOL).toContain("return Math.max(0, Math.round((cellWidth - 24 - 1) / 2));");
+	});
+
+	it.each(
+		["Sudoku", "Crossword", "Maze"].flatMap((label) => [32, 42, 48].map((columns) => [label, columns] as const)),
+	)("draws %s with square cells on a %i-column printer", async (label, columns) => {
+		const name = `${label.toLowerCase()}-${columns}`;
+		const agent = await prisma.agent.create({ data: { name: `${name}-${process.pid}` } });
+		const device = await prisma.device.create({ data: { agentId: agent.id, name, port: "COM12", columns } });
+
+		const result = await preview(
+			device.id,
+			exampleMarkup(label, { deviceName: device.name, columns, codepage: device.codepage }),
+		);
+
+		expect(result.errors).toEqual([]);
+		const grids = (result.lines ?? []).flatMap((line) => line.blocks).filter((block) => block.kind === "RASTER");
+		expect(grids).toHaveLength(1);
+		const markup = exampleMarkup(label, { deviceName: device.name, columns, codepage: device.codepage });
+		const rows = markup.split("<row>").length - 1;
+		const across = (markup.split("<cell").length - 1) / rows;
+		const { width, height } = pngSize(grids[0].png);
+		expect(width).toBe(columns * 12);
+		const tall = height / rows;
+		const wide = width / across;
+		expect(Math.abs(tall - wide) / wide).toBeLessThan(0.03);
 	});
 });

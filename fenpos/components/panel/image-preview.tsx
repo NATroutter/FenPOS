@@ -1,6 +1,6 @@
 "use client";
 
-import { type BlockRoom, blockBoxStyle, placementStyle } from "@/app/(panel)/tools/paper-spacing";
+import { type BlockRoom, blockBoxStyle, lines, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import { DitheredImage } from "@/components/panel/dithered-image";
 
 /**
@@ -20,20 +20,17 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  * One image, drawn the size it will print.
  *
  * **Each side is measured in the unit the paper measures that side in.** The sheet is a grid of
- * characters, a column 12 dots wide and a line 30 dots of paper, and on screen those two scales
- * differ by about 3% (a monospace character is about 0.6 of the type size, a row 1.45 of it).
- * So the width is the image's share of the paper's *printable width*, which is what answers "does
- * this fit across my 32 columns", and the height is the lines its dots really cover. Taking both
- * from one scale is what drew symbols half again too wide before `SymbolPreview` was made to stop
- * doing it.
+ * characters, a column 12 dots wide and a line 30 dots of paper, and the sheet's line height is set
+ * in columns so those two scales agree on screen. The width is the image's share of the paper's
+ * *printable width*, which is what answers "does this fit across my 32 columns", and the height is
+ * the lines its dots really cover.
  *
  * The block around it is as tall as the paper the image and its feeds really take. When nothing sets
  * its bottom the paper is fed on to the next whole line, so the block can stand up to a line taller
  * than the dots, and that leftover is real: it is paper the receipt feeds and the image does not ink.
  *
- * The picture is therefore drawn to both figures rather than fitted inside them. That stretches it
- * by the same 3% or so every line of text on this sheet already has, which is too little to see,
- * and an image's job on a receipt is to occupy the paper it occupies.
+ * The picture is drawn to both figures, and because the two scales agree it keeps the proportions
+ * it prints with: a grid of square cells shows square.
  *
  * The room the job asked for is drawn at the same scale: the feed before as white paper above the
  * picture, the insets as paper kept clear either side of it, and the feed after as whatever of the
@@ -44,7 +41,7 @@ export function ImagePreview({
 	png,
 	inkedLines,
 	widthFraction,
-	lineHeightPx,
+	lineHeight,
 	room,
 }: {
 	/**
@@ -60,13 +57,13 @@ export function ImagePreview({
 	inkedLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
-	/** The preview's own line height, so the image occupies the paper it takes. */
-	lineHeightPx: number;
+	/** The preview's own line height as a CSS length, so the image occupies the paper it takes. */
+	lineHeight: string;
 	/** The paper it takes and the feeds and insets around it. */
 	room: BlockRoom;
 }) {
 	return (
-		<div style={blockBoxStyle(room, lineHeightPx)}>
+		<div style={blockBoxStyle(room, lineHeight)}>
 			{/* `display` is set rather than left alone: Tailwind's preflight makes every image a
 			    block, and a block ignores the line's alignment and sits hard against the left of the
 			    paper however the element was aligned. Inline is what lets a centred logo be centred
@@ -79,9 +76,9 @@ export function ImagePreview({
 					// Clamped for the same reason a symbol's is, though nothing can currently reach
 					// it: the tag's argument is a percentage of the paper and stops at 100.
 					width: `${Math.min(widthFraction, 1) * 100}%`,
-					height: `${inkedLines * lineHeightPx}px`,
+					height: lines(inkedLines, lineHeight),
 					verticalAlign: "top",
-					...placementStyle(room, lineHeightPx),
+					...placementStyle(room, lineHeight),
 				}}
 			/>
 		</div>

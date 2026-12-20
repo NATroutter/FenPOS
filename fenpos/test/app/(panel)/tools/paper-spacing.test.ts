@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockBoxStyle, markerRows, placementStyle } from "@/app/(panel)/tools/paper-spacing";
+import { blockBoxStyle, lines, markerRows, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 
 describe("markerRows", () => {
 	it("draws one marker for a feed while feed lines are hidden", () => {
@@ -19,24 +19,30 @@ describe("markerRows", () => {
 /** A block taking the paper given, with no room around it. */
 const room = (paperLines: number) => ({ paperLines, feedBeforeLines: 0, insetLeftFraction: 0, insetRightFraction: 0 });
 
+describe("lines", () => {
+	it("measures a count of lines, a part of one included, in the sheet's own line height", () => {
+		expect(lines(2.5, "2.5ch")).toBe("calc(2.5 * 2.5ch)");
+	});
+});
+
 describe("placementStyle", () => {
 	it("puts the feed before above the picture and the insets beside it", () => {
 		expect(
-			placementStyle({ ...room(2), feedBeforeLines: 0.5, insetLeftFraction: 0.25, insetRightFraction: 0.125 }, 20),
+			placementStyle({ ...room(2), feedBeforeLines: 0.5, insetLeftFraction: 0.25, insetRightFraction: 0.125 }, "20px"),
 		).toEqual({
-			marginTop: "10px",
+			marginTop: "calc(0.5 * 20px)",
 			marginLeft: "25%",
 			marginRight: "12.5%",
 		});
 	});
 
 	it("adds nothing for a block with no room around it", () => {
-		expect(placementStyle(room(2), 20)).toEqual({});
+		expect(placementStyle(room(2), "20px")).toEqual({});
 	});
 });
 
 describe("blockBoxStyle", () => {
 	it("sizes a block to the paper it really takes, a part of a line included", () => {
-		expect(blockBoxStyle(room(85 / 30), 30)).toEqual({ height: "85px", lineHeight: 0 });
+		expect(blockBoxStyle(room(85 / 30), "30px")).toEqual({ height: `calc(${85 / 30} * 30px)`, lineHeight: 0 });
 	});
 });

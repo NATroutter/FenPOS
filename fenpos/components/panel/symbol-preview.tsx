@@ -1,6 +1,6 @@
 "use client";
 
-import { type BlockRoom, blockBoxStyle, placementStyle } from "@/app/(panel)/tools/paper-spacing";
+import { type BlockRoom, blockBoxStyle, lines, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import type { SymbolSpec } from "@/lib/markup/blocks";
 
 /**
@@ -36,12 +36,10 @@ function describeSymbol(spec: SymbolSpec): string {
  * One symbol, drawn the size it will print.
  *
  * **Each side of the block is measured in the unit the paper measures that side in.** The sheet is a
- * grid of characters, a column 12 dots wide and a line 30 dots of paper, and on screen those two
- * scales differ by about 3% (a monospace character is about 0.6 of the type size, a row 1.45 of
- * it). Small, but not nothing, so the block is as tall as the paper the symbol and its feeds really
- * take and as wide as the symbol's share of the paper's printable width, which is what answers "does
- * this fit across my 32 columns". Taking both from one scale would answer one of those two questions
- * wrongly.
+ * grid of characters, a column 12 dots wide and a line 30 dots of paper, and the sheet's line height
+ * is set in columns so those two scales agree on screen. The block is as tall as the paper the
+ * symbol and its feeds really take and as wide as the symbol's share of the paper's printable width,
+ * which is what answers "does this fit across my 32 columns".
  *
  * The symbol keeps its own proportions inside that block, because an SVG in an `<img>` fits itself
  * to its box rather than stretching to it: a square QR code stays square and stays unambiguous to a
@@ -55,7 +53,7 @@ export function SymbolPreview({
 	svg,
 	inkedLines,
 	widthFraction,
-	lineHeightPx,
+	lineHeight,
 	room,
 }: {
 	spec: SymbolSpec;
@@ -65,13 +63,13 @@ export function SymbolPreview({
 	inkedLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
-	/** The preview's own line height, so the symbol occupies the paper it takes. */
-	lineHeightPx: number;
+	/** The preview's own line height as a CSS length, so the symbol occupies the paper it takes. */
+	lineHeight: string;
 	/** The paper it takes and the feeds and insets around it, drawn at the scale the symbol is. */
 	room: BlockRoom;
 }) {
 	return (
-		<div style={blockBoxStyle(room, lineHeightPx)}>
+		<div style={blockBoxStyle(room, lineHeight)}>
 			{/* `display` is set rather than left alone: Tailwind's preflight makes every image a
 			    block, and a block ignores the line's alignment and sits hard against the left of
 			    the paper however the element was aligned. Inline is what lets a centred QR be
@@ -87,10 +85,10 @@ export function SymbolPreview({
 				alt={describeSymbol(spec)}
 				style={{
 					display: "inline-block",
-					height: `${inkedLines * lineHeightPx}px`,
+					height: lines(inkedLines, lineHeight),
 					width: `${Math.min(widthFraction, 1) * 100}%`,
 					verticalAlign: "top",
-					...placementStyle(room, lineHeightPx),
+					...placementStyle(room, lineHeight),
 				}}
 			/>
 		</div>

@@ -3,22 +3,15 @@
 import { EditorSelection, type Extension } from "@codemirror/state";
 import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import {
-	ALargeSmall,
-	AlignCenter,
-	Bold,
 	BookOpen,
-	Braces,
 	ChevronDown,
 	CircleAlert,
 	CircleCheck,
 	Code,
-	Contrast,
 	Eraser,
-	Plus,
 	Printer,
 	ReceiptText,
 	Ruler,
-	Underline,
 } from "lucide-react";
 import {
 	type CSSProperties,
@@ -45,6 +38,7 @@ import { DevicePicker } from "@/app/(panel)/tools/device-picker";
 import { editorTheme } from "@/app/(panel)/tools/editor-theme";
 import { InsertDialog, type InsertTag } from "@/app/(panel)/tools/insert-dialog";
 import { markupLanguage, showMarkupErrors, showPrintWidth } from "@/app/(panel)/tools/markup-language";
+import { MarkupRibbon } from "@/app/(panel)/tools/markup-ribbon";
 import { markerRows } from "@/app/(panel)/tools/paper-spacing";
 import { ImagePreview } from "@/components/panel/image-preview";
 import { useLocalState, useSessionState } from "@/components/panel/session-state";
@@ -113,17 +107,20 @@ const FEED_LINES_SWITCH = "tools-markup-feed-lines";
 const FOCUS_GUARD_MS = 300;
 
 /**
- * The paper's type size and line spacing, as numbers rather than as classes.
+ * The paper's type size and line spacing, as values rather than as classes.
  *
  * A symbol is drawn as tall as the lines it was charged, which means the preview has to know its
- * own line height in pixels. Written here and applied as a style so that the height the text rows
- * are set at and the height the symbols are measured against are the same figure — a Tailwind class
- * beside a constant would be two figures, and a symbol would drift a fraction of a line off the
- * text the day either changed.
+ * own line height. Written here and applied as a style so that the height the text rows are set at
+ * and the height the symbols are measured against are the same figure — a Tailwind class beside a
+ * constant would be two figures, and a symbol would drift a fraction of a line off the text the day
+ * either changed.
+ *
+ * The line height is in columns, not in a multiple of the type size. On paper a line is 30 dots and
+ * a column 12, so a line is two and a half columns tall, and the sheet is drawn to that ratio.
+ * Anything else stretches every picture on it: a grid of square cells would show taller than wide.
  */
 const PAPER_FONT_SIZE_PX = 12;
-const PAPER_LINE_HEIGHT = 1.45;
-const PAPER_LINE_HEIGHT_PX = PAPER_FONT_SIZE_PX * PAPER_LINE_HEIGHT;
+const PAPER_LINE_HEIGHT = "2.5ch";
 
 /**
  * How much of the row the editor may be dragged to take, as a percentage.
@@ -255,6 +252,23 @@ function ruler(columns: number): string {
 		out += column % 10 === 0 ? String(Math.floor(column / 10) % 10) : column % 5 === 0 ? "+" : ".";
 	}
 	return out;
+}
+
+/**
+ * The top and bottom `pad` that makes a full-width grid's cells as tall as they are wide.
+ *
+ * A row is one 24-dot character cell, its pad above and below, and a 1-dot rule. A column is an equal
+ * share of the paper's dots inside the border, 12 dots to a printed column. A grid too narrow for even
+ * that gets no pad rather than cells taller than wide.
+ *
+ * @param columns the printer's width
+ * @param across how many cells a row holds
+ * @param inset the dots the table's border takes on each side: 1 for `single`, 0 for `none`
+ * @returns the pad in dots for each of a cell's top and bottom
+ */
+function squareCellPad(columns: number, across: number, inset: number): number {
+	const cellWidth = (columns * 12 - 2 * inset) / across;
+	return Math.max(0, Math.round((cellWidth - 24 - 1) / 2));
 }
 
 /**
@@ -463,13 +477,13 @@ const EXAMPLES: Example[] = [
 	{
 		label: "Sudoku",
 		note: "A 9x9 grid, ruled every third line",
-		build: () =>
+		build: (device) =>
 			[
 				"<align to=center><size width=2 height=2>SUDOKU</size></align>",
 				"<align to=center>Wednesday, September 09, 2026</align>",
 				"<align to=center>Difficulty: medium</align>",
 				"<hr>",
-				"<table border=single group=3>",
+				`<table border=single group=3 pad=${squareCellPad(device.columns, 9, 1)},6>`,
 				"  <row>",
 				"    <cell align=center></cell>",
 				"    <cell align=center>6</cell>",
@@ -611,19 +625,19 @@ const EXAMPLES: Example[] = [
 	{
 		label: "Crossword",
 		note: "A grid of blocked squares, with clues",
-		build: () =>
+		build: (device) =>
 			[
 				"<align to=center><size width=2 height=2>CROSSWORD</size></align>",
 				"<align to=center>Wednesday, September 09, 2026</align>",
 				"<align to=center>Level: easy</align>",
 				"<hr>",
-				"<table border=single>",
+				`<table border=single pad=${squareCellPad(device.columns, 9, 1)},6>`,
 				"  <row>",
 				"    <cell>1</cell>",
 				"    <cell></cell>",
 				"    <cell></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell>2</cell>",
 				"    <cell></cell>",
 				"    <cell></cell>",
@@ -631,24 +645,24 @@ const EXAMPLES: Example[] = [
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"  <row>",
@@ -664,13 +678,13 @@ const EXAMPLES: Example[] = [
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"  <row>",
@@ -678,18 +692,18 @@ const EXAMPLES: Example[] = [
 				"    <cell></cell>",
 				"    <cell></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell>5</cell>",
 				"    <cell></cell>",
 				"    <cell></cell>",
@@ -697,24 +711,24 @@ const EXAMPLES: Example[] = [
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"  <row>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
-				"    <cell shade=black>.</cell>",
-				"    <cell shade=black>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell></cell>",
 				"  </row>",
 				"</table>",
@@ -738,16 +752,18 @@ const EXAMPLES: Example[] = [
 	{
 		label: "Maze",
 		note: "Shaded cells drawn as walls",
-		build: () =>
+		build: (device) =>
 			[
 				"<align to=center><size width=2 height=2>MAZE</size></align>",
 				"<align to=center>Wednesday, September 09, 2026</align>",
 				"<hr>",
 				"<align to=center>Start top left, finish bottom right.</align>",
 				"<feed lines=1>",
-				"<table border=none>",
+				`<table border=none pad=${squareCellPad(device.columns, 13, 0)},6>`,
 				"  <row>",
-				"    <cell align=center>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
@@ -760,68 +776,18 @@ const EXAMPLES: Example[] = [
 				"    <cell shade=black></cell>",
 				"  </row>",
 				"  <row>",
-				"    <cell align=center>.</cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"  </row>",
-				"  <row>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"  </row>",
-				"  <row>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"  </row>",
-				"  <row>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"  </row>",
-				"  <row>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
 				"  </row>",
 				"  <row>",
@@ -829,35 +795,131 @@ const EXAMPLES: Example[] = [
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
-				"  </row>",
-				"  <row>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
 				"  </row>",
 				"  <row>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"  </row>",
+				"  <row>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
@@ -865,16 +927,18 @@ const EXAMPLES: Example[] = [
 				"  </row>",
 				"  <row>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
+				"    <cell></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
-				"    <cell align=center>.</cell>",
 				"  </row>",
 				"  <row>",
 				"    <cell shade=black></cell>",
@@ -883,11 +947,13 @@ const EXAMPLES: Example[] = [
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
 				"    <cell shade=black></cell>",
-				"    <cell align=center>.</cell>",
+				"    <cell shade=black></cell>",
+				"    <cell shade=black></cell>",
+				"    <cell></cell>",
+				"    <cell shade=black></cell>",
 				"  </row>",
 				"</table>",
 				"<feed lines=1>",
@@ -1007,100 +1073,6 @@ const EXAMPLES: Example[] = [
 	},
 ];
 
-/** One entry in a toolbar dropdown: what it writes, and how it is described. */
-interface TagChoice {
-	label: string;
-	tag: string;
-	attributes?: Record<string, string>;
-	note?: string;
-	/**
-	 * Shown before the label, for the one or two entries worth picking out of the list at a glance.
-	 *
-	 * Not every entry carries one — most are read by their name — but a variable reference is not a
-	 * tag at all, and the {@link Braces} icon is what the sidebar already uses for the tab that
-	 * defines them, so the same icon here is what says "this leads somewhere else" before the
-	 * description has to.
-	 */
-	icon?: ReactNode;
-	/**
-	 * Opens {@link InsertDialog} instead of writing the tag straight away.
-	 *
-	 * For the tags that are useless without something only the operator knows — which image, which
-	 * symbology, what the barcode encodes. Writing `<barcode type=CODE128></barcode>` and leaving them
-	 * to fill in the middle is worse than asking: it looks finished, and it compiles to a symbol with
-	 * nothing in it.
-	 */
-	prompt?: InsertTag;
-}
-
-/**
- * Character multipliers offered as sizes.
- *
- * `<size>` takes `width` and `height`, which is two numbers most people do not want to think about.
- * These are the combinations worth a button — wider, taller, both — written the long way so the
- * markup a person ends up reading is the same shape whichever they picked.
- */
-const SIZE_CHOICES: TagChoice[] = [
-	{ label: "Double width", tag: "size", attributes: { width: "2" }, note: "<size width=2>" },
-	{ label: "Double height", tag: "size", attributes: { height: "2" }, note: "<size height=2>" },
-	{ label: "Double both", tag: "size", attributes: { width: "2", height: "2" }, note: "<size width=2 height=2>" },
-	{ label: "Triple both", tag: "size", attributes: { width: "3", height: "3" }, note: "<size width=3 height=3>" },
-];
-
-/** Justification. Lowercase, matching how the examples and the docs write it. */
-const ALIGN_CHOICES: TagChoice[] = [
-	{ label: "Left", tag: "align", attributes: { to: "left" }, note: "<align to=left>" },
-	{ label: "Centre", tag: "align", attributes: { to: "center" }, note: "<align to=center>" },
-	{ label: "Right", tag: "align", attributes: { to: "right" }, note: "<align to=right>" },
-];
-
-/**
- * Everything that is inserted rather than wrapped around a selection.
- *
- * The void tags belong here because there is nothing to style with them, and the block tags belong
- * here because what they enclose is a payload rather than text — a button that wrapped the selected
- * words in `<qr>` would be reasonable only if those words were the thing to encode, which is the
- * less common case.
- *
- * Half of them go straight in; the other half open a dialog first, because they need a value the
- * toolbar has no way to guess. See {@link TagChoice.prompt}.
- *
- * Box, Table, Chart and Gauge belong here rather than in a menu of their own for the same reason as
- * the rest: none of them is a style applied to text, so there is nothing for a selection to carry
- * except, for Box alone, the lines it should frame. Font joined them too, once naming a stored font
- * meant asking for a size as well as a name — a single button could write `<text font=a>` or
- * `<text font=b>` without asking anything, but it cannot guess a name off the Assets tab.
- *
- * Box and Table were the last two written straight through, and what they wrote was an empty
- * structure: a frame that could not be given a width or a border, and a grid of two blank cells to be
- * copied by hand for a third. Both ask now.
- */
-const INSERT_CHOICES: TagChoice[] = [
-	{ label: "Horizontal rule", tag: "hr", note: "A full-width line" },
-	{ label: "Fill", tag: "fill", prompt: "fill", note: "Pads out to the paper's width" },
-	{ label: "Feed", tag: "feed", prompt: "feed", note: "Advance the paper" },
-	{ label: "Cut", tag: "cut", note: "Cut the paper" },
-	{ label: "Cash drawer", tag: "drawer", note: "Pulse the drawer" },
-	{ label: "QR code", tag: "qr", prompt: "qr", note: "Choose what it encodes" },
-	{ label: "Barcode", tag: "barcode", prompt: "barcode", note: "Choose a symbology and content" },
-	{ label: "PDF417", tag: "pdf417", prompt: "pdf417", note: "Choose what it encodes" },
-	{ label: "Image", tag: "image", prompt: "image", note: "Pick a stored image, or give a URL" },
-	{
-		label: "Variable",
-		tag: "variable",
-		prompt: "variable",
-		note: "Pick a value defined on the Variables tab",
-		icon: <Braces className="size-3.5" />,
-	},
-	{ label: "Wrap", tag: "wrap", note: "Break this line at the paper width" },
-	{ label: "No wrap", tag: "nowrap", note: "Print this line as written" },
-	{ label: "Box", tag: "box", prompt: "box", note: "Frame the selected lines" },
-	{ label: "Table", tag: "table", prompt: "table", note: "Rows, columns and their cells" },
-	{ label: "Chart", tag: "chart", prompt: "chart", note: "bar, line, pie or scatter" },
-	{ label: "Gauge", tag: "bar", prompt: "bar", note: "0 to 100" },
-	{ label: "Font", tag: "text", prompt: "text", note: "a, b or a stored font" },
-];
-
 /**
  * The markup editor, with a preview of the paper it would produce.
  *
@@ -1218,15 +1190,15 @@ export function MarkupTool({
 			// Back to the editor, and then held there. The click moved focus to a button, and the point of
 			// putting the caret between the tags is that the next thing typed lands there.
 			//
-			// The toolbar's four menus make this harder than it looks. An open menu keeps focus inside
-			// itself, so a `focus()` from an item's click handler is taken straight back; the item then
-			// unmounts as the menu closes, dropping focus to `<body>`; and the menu may hand focus to its
-			// own trigger button on the way out. Each of those happens at a moment this code cannot
-			// predict, and counting animation frames to outlast them encodes a duration that goes wrong
-			// the day the animation changes.
+			// The insert dialog makes this harder than it looks. An open dialog keeps focus inside itself,
+			// so a `focus()` from its Insert button is taken straight back. The dialog then unmounts as it
+			// closes, dropping focus to `<body>`, and it may hand focus to the ribbon button that opened it
+			// on the way out. Each of those happens at a moment this code cannot predict, and counting
+			// animation frames to outlast them encodes a duration that goes wrong the day the animation
+			// changes.
 			//
-			// So rather than guessing when, watch for it: while the menu is closing, any focus landing
-			// outside the editor is the menu tidying up after itself, and the caret this function just
+			// So rather than guessing when, watch for it: while the dialog is closing, any focus landing
+			// outside the editor is the dialog tidying up after itself, and the caret this function just
 			// placed between two tags is what the person is about to type into. Pull it back, briefly, and
 			// stop watching once things have settled.
 			view.focus();
@@ -1323,106 +1295,87 @@ export function MarkupTool({
 						</div>
 						<DevicePicker devices={devices} value={deviceId} onChange={setDeviceId} />
 					</CardHeader>
-					<CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
-						{/* A menu of actions rather than a select: loading an example is something you do,
-					    not a value the editor holds — a select would go on claiming an example was
-					    "selected" after the first keystroke changed it into something else. */}
-						<div className="flex flex-wrap items-center gap-2">
-							{/* The three that need no attributes get a button each; everything else is a menu,
-						    because a tag with a value has no single obvious one to put on a button. */}
-							<div className="flex items-center gap-1">
-								<TagButton label="Bold" icon={<Bold className="size-3.5" />} onClick={() => applyTag("bold")} />
-								<TagButton
-									label="Underline"
-									icon={<Underline className="size-3.5" />}
-									onClick={() => applyTag("underline")}
-								/>
-								<TagButton label="Invert" icon={<Contrast className="size-3.5" />} onClick={() => applyTag("invert")} />
-							</div>
-
-							<TagMenu
-								label="Size"
-								icon={<ALargeSmall className="size-3.5" />}
-								choices={SIZE_CHOICES}
-								onPick={applyTag}
-							/>
-							<TagMenu
-								label="Align"
-								icon={<AlignCenter className="size-3.5" />}
-								choices={ALIGN_CHOICES}
-								onPick={applyTag}
-							/>
-							<TagMenu
-								label="Insert"
-								icon={<Plus className="size-3.5" />}
-								choices={INSERT_CHOICES}
-								onPick={applyTag}
-								onPrompt={setPrompting}
-							/>
-
-							<span aria-hidden className="h-5 w-px bg-border" />
-
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								className="h-7 text-[11.5px]"
-								disabled={source.trim() === ""}
-								onClick={() => setSource("")}
-							>
-								<Eraser className="size-3.5" />
-								Clear
-							</Button>
-
-							{/* A switch rather than a menu item: it is a thing the editor is either doing or
-						    not, and the button says which by looking pressed. Disabled with no printer
-						    chosen, since the width it would stand at is the printer's answer. `title` carries
-						    what the rule actually measures — the toolbar has no room to say it, and a guide
-						    that quietly means something narrower than it looks is worth one sentence. */}
-							<Button
-								type="button"
-								variant={guideOn ? "secondary" : "outline"}
-								size="sm"
-								className="h-7 text-[11.5px]"
-								aria-pressed={guideOn}
-								disabled={!device}
-								title={
-									device
-										? `Marks ${device.columns} characters of plain text. Tags are counted as the characters they are written with, so a line carrying them reaches the rule sooner than it fills the paper.`
-										: "Choose a printer to mark where its paper ends."
-								}
-								onClick={() => setGuide(guideOn ? GUIDE_OFF : GUIDE_ON)}
-							>
-								<Ruler className="size-3.5" />
-								Width guide
-							</Button>
-
-							<DropdownMenu>
-								<DropdownMenuTrigger
-									render={<Button type="button" variant="outline" size="sm" className="h-7 text-[11.5px]" />}
-									disabled={!device}
+					{/* Between the header and the well rather than inside the well, edge to edge, so the
+					    toolbar is part of the card's frame the way a word processor's ribbon is part of its
+					    window, and the well below holds the markup alone. */}
+					<MarkupRibbon
+						onPick={applyTag}
+						onPrompt={setPrompting}
+						trailing={
+							<>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									className="h-7 text-[11.5px]"
+									disabled={source.trim() === ""}
+									onClick={() => setSource("")}
 								>
-									<BookOpen className="size-3.5" />
-									Examples
-									<ChevronDown className="size-3.5 opacity-60" />
-								</DropdownMenuTrigger>
-								<DropdownMenuContent className="w-auto min-w-72">
-									{EXAMPLES.map((example) => (
-										<DropdownMenuItem
-											key={example.label}
-											className="flex-col items-start gap-0.5 text-[12.5px]"
-											onClick={() => device && setSource(example.build(device))}
-										>
-											<span>{example.label}</span>
-											<span className="text-[11px] text-subtle-foreground">{example.note}</span>
-										</DropdownMenuItem>
-									))}
-								</DropdownMenuContent>
-							</DropdownMenu>
+									<Eraser className="size-3.5" />
+									Clear
+								</Button>
 
-							<span className="text-[11px] text-subtle-foreground">Examples replace the editor; undo with Ctrl+Z.</span>
-						</div>
+								{/* A switch rather than a menu item: it is a thing the editor is either doing or
+									    not, and the button says which by looking pressed. Disabled with no printer
+									    chosen, since the width it would stand at is the printer's answer. `title`
+									    carries what the rule actually measures — the toolbar has no room to say it,
+									    and a guide that quietly means something narrower than it looks is worth one
+									    sentence. */}
+								<Button
+									type="button"
+									variant={guideOn ? "secondary" : "outline"}
+									size="sm"
+									className="h-7 text-[11.5px]"
+									aria-pressed={guideOn}
+									disabled={!device}
+									title={
+										device
+											? `Marks ${device.columns} characters of plain text. Tags are counted as the characters they are written with, so a line carrying them reaches the rule sooner than it fills the paper.`
+											: "Choose a printer to mark where its paper ends."
+									}
+									onClick={() => setGuide(guideOn ? GUIDE_OFF : GUIDE_ON)}
+								>
+									<Ruler className="size-3.5" />
+									Width guide
+								</Button>
 
+								{/* A menu of actions rather than a select: loading an example is something you
+									    do, not a value the editor holds — a select would go on claiming an example
+									    was "selected" after the first keystroke changed it into something else. */}
+								<DropdownMenu>
+									<DropdownMenuTrigger
+										render={
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												className="h-7 text-[11.5px]"
+												title="Examples replace the editor. Undo with Ctrl+Z."
+											/>
+										}
+										disabled={!device}
+									>
+										<BookOpen className="size-3.5" />
+										Examples
+										<ChevronDown className="size-3.5 opacity-60" />
+									</DropdownMenuTrigger>
+									<DropdownMenuContent className="w-auto min-w-72">
+										{EXAMPLES.map((example) => (
+											<DropdownMenuItem
+												key={example.label}
+												className="flex-col items-start gap-0.5 text-[12.5px]"
+												onClick={() => device && setSource(example.build(device))}
+											>
+												<span>{example.label}</span>
+												<span className="text-[11px] text-subtle-foreground">{example.note}</span>
+											</DropdownMenuItem>
+										))}
+									</DropdownMenuContent>
+								</DropdownMenu>
+							</>
+						}
+					/>
+					<CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
 						{/* No border of its own: the editor's background is transparent, so it sits directly
 					    in the card's well. A frame here would draw a second box inside the card.
 
@@ -1666,83 +1619,6 @@ function Splitter({
  * Position and code are set in monospace and column-aligned: they are strings from the API, and a
  * ragged list of them is much harder to scan than an aligned one when there are several.
  */
-/**
- * One icon-only toolbar button.
- *
- * `title` as well as `aria-label`: the icon alone does not say what `<invert>` is, and this toolbar
- * is used by people who have not read the tag list. A tooltip component would look better and would
- * need a provider around the tree for the sake of three buttons.
- */
-function TagButton({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
-	return (
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			className="size-7 p-0"
-			aria-label={label}
-			title={label}
-			onClick={onClick}
-		>
-			{icon}
-		</Button>
-	);
-}
-
-/**
- * A toolbar dropdown for one family of tags.
- *
- * Each item shows the markup it writes beneath its name. The toolbar is a shortcut, not a
- * replacement for knowing the language — someone who has used it a few times should be able to type
- * the tag themselves, and they cannot learn it from a button that hides what it did.
- */
-function TagMenu({
-	label,
-	icon,
-	choices,
-	onPick,
-	onPrompt,
-}: {
-	label: string;
-	icon: ReactNode;
-	choices: TagChoice[];
-	/** Called for a choice that writes its tag straight away. */
-	onPick: (tag: string, attributes?: Record<string, string>) => void;
-	/** Called instead for a choice that needs the dialog to collect something first. */
-	onPrompt?: (prompt: InsertTag) => void;
-}) {
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className="h-7 text-[11.5px]" />}>
-				{icon}
-				{label}
-				<ChevronDown className="size-3.5 opacity-60" />
-			</DropdownMenuTrigger>
-			{/* `finalFocus={false}`: the menu would otherwise put focus back on its own trigger button
-			    when it closes, undoing the editor focus that `applyTag` restores and stranding the
-			    caret it just placed between two tags. Nothing here needs focus afterwards — the editor
-			    does. */}
-			<DropdownMenuContent className="w-auto min-w-52" finalFocus={false}>
-				{choices.map((choice) => (
-					<DropdownMenuItem
-						key={choice.label}
-						className="flex-col items-start gap-0.5 text-[12.5px]"
-						onClick={() =>
-							choice.prompt && onPrompt ? onPrompt(choice.prompt) : onPick(choice.tag, choice.attributes)
-						}
-					>
-						<span className="flex items-center gap-1.5">
-							{choice.icon}
-							{choice.label}
-						</span>
-						{choice.note ? <span className="font-mono text-[11px] text-subtle-foreground">{choice.note}</span> : null}
-					</DropdownMenuItem>
-				))}
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
-
 function Problems({ errors }: { errors: PreviewError[] }) {
 	// Every element error is a 400. Taking the status from the first rather than hardcoding it
 	// keeps this honest if a request-level failure with a different status ever lands here.
@@ -1876,7 +1752,7 @@ function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFe
 												svg={block.svg}
 												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
-												lineHeightPx={PAPER_LINE_HEIGHT_PX}
+												lineHeight={PAPER_LINE_HEIGHT}
 												room={block}
 											/>
 										) : (
@@ -1885,7 +1761,7 @@ function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFe
 												png={block.png}
 												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
-												lineHeightPx={PAPER_LINE_HEIGHT_PX}
+												lineHeight={PAPER_LINE_HEIGHT}
 												room={block}
 											/>
 										)}
