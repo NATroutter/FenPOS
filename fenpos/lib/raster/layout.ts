@@ -217,9 +217,7 @@ export function buildFlow(
 				case "rule":
 					previousWasBreak = false;
 					closeSequence(align, wrap);
-					children.push(
-						spaced({ node: ruleNode(), align: "LEFT" }, node.spacing, nested, { tag: "hr", ...node }),
-					);
+					children.push(spaced({ node: ruleNode(), align: "LEFT" }, node.spacing, nested, { tag: "hr", ...node }));
 					break;
 				case "block":
 					previousWasBreak = false;

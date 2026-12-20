@@ -1137,7 +1137,12 @@ describe("the room around an element on the wire", () => {
 		const { lines } = run("<text font=mono>\n<hr margin=6,12>\n</text>");
 
 		expect(lines).toHaveLength(1);
-		expect(lines[0].directives[0]).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" }, feedBefore: 6, feedAfter: 6 });
+		expect(lines[0].directives[0]).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE" },
+			feedBefore: 6,
+			feedAfter: 6,
+		});
 	});
 
 	it("trims blank rows off a drawn line with a negative margin, and never its ink", () => {
@@ -1219,7 +1224,9 @@ describe("the room around an element on the wire", () => {
 		// Inside a box with its 1-dot border and 6-dot pad, 106 of the 120 dots are left to offer.
 		const nested = refusal(() => run("<box>\n<hr margin=0,53>\n</box>"));
 		expect(nested).toMatchObject({ code: "invalid_attribute", details: { line: 2, column: 1, detail: "margin" } });
-		expect(nested.message).toMatch(/<hr> takes 106 dots of room beside it, which leaves nothing of the 106 dots it is offered/);
+		expect(nested.message).toMatch(
+			/<hr> takes 106 dots of room beside it, which leaves nothing of the 106 dots it is offered/,
+		);
 		expect(() => run("<box>\n<hr margin=0,52>\n</box>")).not.toThrow();
 	});
 
