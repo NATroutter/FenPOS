@@ -42,6 +42,7 @@ const SECTIONS = [
 	{ id: "layout", title: "Layout", note: "Boxes, tables and gauges the server draws" },
 	{ id: "charts", title: "Charts", note: "Bar, line, pie and scatter" },
 	{ id: "fonts", title: "Fonts", note: "The printer's fonts and your own" },
+	{ id: "spacing", title: "Margin and pad", note: "Room around anything printed as dots" },
 ] as const;
 
 /**
@@ -131,12 +132,20 @@ const TAGS: { syntax: string; meaning: string }[] = [
 		syntax: "<drawer>",
 		meaning: "Pulse the cash drawer on pin 2. pin=5 uses the other pin. Prints nothing, so it may share a line.",
 	},
-	{ syntax: "<feed lines=3>", meaning: "Advance the paper, 1–255 lines." },
-	{ syntax: "<cut>", meaning: "Cut the paper. mode=partial leaves a tab." },
+	{
+		syntax: "<feed lines=3>",
+		meaning:
+			"Advance the paper, 1–255 lines. Before a <cut> it leaves that many blank lines, since the cut feeds what is printed past the blade first. The Tools preview's Show feed lines switch draws each of them.",
+	},
+	{
+		syntax: "<cut>",
+		meaning:
+			"Cut the paper. mode=partial leaves a tab. It feeds the last printed line past the blade before it cuts, so a <feed lines=N> written before it leaves N blank lines under that line.",
+	},
 	{
 		syntax: "<box>…</box>",
 		meaning:
-			"A framed region around the lines it encloses, sized by width, drawn with border and padded by pad. Opens at the start of a line and closes at the end of one.",
+			"A framed region around the lines it encloses, sized by width, drawn with border and padded inside it by pad, in dots. Opens at the start of a line and closes at the end of one.",
 	},
 	{
 		syntax: "<table>…</table>",
@@ -197,7 +206,7 @@ const SYMBOLOGY_CONTENT: Record<BarcodeSystem, string> = {
 const LAYOUT_ATTRIBUTES: { tag: string; attribute: string; values: string; fallback: string }[] = [
 	{ tag: "box", attribute: "width", values: "1–100%", fallback: "100" },
 	{ tag: "box", attribute: "border", values: "single, double, thick, none", fallback: "single" },
-	{ tag: "box", attribute: "pad", values: "0–8", fallback: "1" },
+	{ tag: "box", attribute: "pad", values: "0–240 dots, 1 to 4 sides", fallback: "6 on every side" },
 	{ tag: "table", attribute: "width", values: "1–100%", fallback: "100" },
 	{ tag: "table", attribute: "border", values: "single, double, thick, none", fallback: "single" },
 	{ tag: "table", attribute: "group", values: "1–50 rows or columns", fallback: "none" },
@@ -205,6 +214,51 @@ const LAYOUT_ATTRIBUTES: { tag: string; attribute: string; values: string; fallb
 	{ tag: "cell", attribute: "align", values: "left, center, right", fallback: "left" },
 	{ tag: "cell", attribute: "valign", values: "top, middle, bottom", fallback: "middle" },
 	{ tag: "cell", attribute: "shade", values: "none, light, dark, black", fallback: "none" },
+];
+
+/**
+ * Every tag that takes `margin` and `pad`, and what the two mean on it.
+ *
+ * `pad` is room inside a border, and only `box` draws one to be inside of, so everywhere else it is
+ * room outside the ink, added to the margin.
+ */
+const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
+	{
+		tag: "<box>",
+		margin: "Room outside its border. Side room narrows the box, and its width is a share of what is left.",
+		pad: "Room between its border and what it holds. 6 dots a side when left off.",
+	},
+	{
+		tag: "<table>, <chart>, <bar>",
+		margin: "Room outside the drawing. Side room narrows it, and its width is a share of what is left.",
+		pad: "Added to the margin. A table's cells keep their own 6 dots.",
+	},
+	{
+		tag: "<hr>",
+		margin:
+			"Inside a block only, as room around the drawn rule. On a line of its own the printer prints it, and room is refused.",
+		pad: "Added to the margin, under the same rule.",
+	},
+	{
+		tag: "<image>",
+		margin: "Room around it. On a line of its own a negative side trims that much blank paper off its edge, never ink.",
+		pad: "Added to the margin.",
+	},
+	{
+		tag: "<qr>, <barcode>, <pdf417>",
+		margin: "Room around the symbol. The printer draws it, so a negative side is no room.",
+		pad: "Added to the margin.",
+	},
+	{
+		tag: "<text font=name>",
+		margin: "Room around the drawn text. A stored font only: the printer's own a and b refuse it.",
+		pad: "Added to the margin.",
+	},
+	{
+		tag: "<check>, <list style=check>, <item>",
+		margin: "Room around the checkbox. An item's own sides beat its list's, side by side.",
+		pad: "Added to the margin.",
+	},
 ];
 
 /**
@@ -597,7 +651,7 @@ export default async function MarkupDocsPage() {
 
 								<Aside>
 									<Mono>maxOutputLines</Mono> counts paper, not lines of <Mono>data</Mono>. A symbol costs the height it
-									really prints , seven lines for a default-size QR code of a short URL, five for any linear barcode,
+									really prints , seven lines for a default-size QR code of a short URL, four for any linear barcode,
 									and an image costs the lines its dots cover, rounded up to a whole one, which at the paper's full
 									width is the picture's own proportions applied to the paper: a square logo on 32-column paper is 384
 									dots each way, or sixteen lines. So a receipt of blocks spends the limit far faster than a receipt of
@@ -854,6 +908,120 @@ export default async function MarkupDocsPage() {
 
 							<Col>
 								<CodeBlock label="custom font">{`<text font=receipt-mono size=32><bold>Thank you!</bold></text>`}</CodeBlock>
+							</Col>
+						</Split>
+					</DocSection>
+
+					<DocSection {...SECTIONS[6]}>
+						<Split>
+							<Col>
+								<P>
+									<Mono>margin</Mono> is room outside what an element inks and <Mono>pad</Mono> is room inside its
+									border, the way CSS has them. Both are counted in dots: 30 dots is one printed line and 12 dots is one
+									column. <Mono>margin</Mono> takes -240 to 240 and <Mono>pad</Mono> takes 0 to 240, and leaving either
+									off adds no room at all. They go on every tag this server draws as dots and on the blocks the printer
+									draws itself, listed beside this.
+								</P>
+
+								<P>
+									Each has a shorthand and four sides. <Mono>margin=12</Mono> sets every side. <Mono>margin=12,24</Mono>{" "}
+									sets the top and bottom, then the left and right. Three values set the top, the left and right, then
+									the bottom, and four go round from the top: top, right, bottom, left. The values are separated by
+									commas, and a space after a comma needs the value quoted, as in <Mono>margin=&quot;12, 24&quot;</Mono>
+									. <Mono>margin-top</Mono>, <Mono>margin-right</Mono>, <Mono>margin-bottom</Mono> and{" "}
+									<Mono>margin-left</Mono> set one side, and beat the shorthand on the same tag whichever is written
+									first. <Mono>pad</Mono> and <Mono>pad-top</Mono> to <Mono>pad-left</Mono> work the same way.
+								</P>
+
+								<P>
+									Only <Mono>&lt;box&gt;</Mono> draws a border with an inside to pad. On every other tag{" "}
+									<Mono>pad</Mono> is room outside the ink as well, added to the margin, so <Mono>margin=6 pad=6</Mono>{" "}
+									on a QR code is 12 dots a side.
+								</P>
+
+								<P>
+									A negative margin takes blank paper away rather than adding room, and never more than the element has:
+									an image loses blank rows and columns off its edges but never a dot of ink, and a drawn line loses
+									blank rows above and below what it prints. The printer draws a QR code, a barcode and a PDF417 itself,
+									so they have no blank edge this server could take, and a negative side on one is no room. A block is
+									laid out to the width it is offered, so a negative side on one has nothing to take either.
+								</P>
+
+								<P>
+									<strong className="font-medium text-foreground">A shared line takes the largest.</strong> A line drawn
+									as one picture has one top and one bottom, so when several elements on it ask for room above or below,
+									the line gets the largest asked for on each side rather than the sum. Room to the left or right of an
+									element in a line of text is a gap beside it in that line. Inside a block, the room above and below
+									what it holds is drawn into the block.
+								</P>
+
+								<P>
+									Room to the left and right of a block narrows it, and its alignment and its <Mono>width</Mono> apply
+									inside what is left. A QR code, a barcode, a PDF417 and an image on a line of their own are narrowed
+									by the printer itself, which sets its print area in from each side while the block prints and back
+									again after.
+								</P>
+
+								<P>
+									Room above and below is paper, and <Mono>maxOutputLines</Mono> counts it: a block costs the room
+									before it, its own height and the room after it together, rounded up to whole lines. An image or a
+									barcode on a line of its own whose bottom is left alone is fed on to the next whole line, as it always
+									was. Setting the bottom replaces that, even to 0.
+								</P>
+
+								<Aside>
+									<Mono>&lt;box pad&gt;</Mono> used to count units of six dots, 0 to 8. It now counts dots, so a box
+									written with the old <Mono>pad=N</Mono> gets N dots where it had N times six: <Mono>pad=6</Mono>{" "}
+									prints what <Mono>pad=1</Mono> did, and a box with no <Mono>pad</Mono> keeps its six dots a side.
+									Multiply an old value by six to keep the same box.
+								</Aside>
+
+								<Aside>
+									The Tools tab's paper preview draws the room above and beside each block at the paper&apos;s own
+									scale. Its <Mono>Show feed lines</Mono> switch draws each blank line a <Mono>&lt;feed&gt;</Mono>{" "}
+									leaves, every one carrying the marker, so the sheet is as long as the paper will be. The switch is
+									remembered by this browser.
+								</Aside>
+							</Col>
+
+							<Col>
+								<div className="min-w-0 overflow-x-auto rounded-lg border border-border">
+									<Table>
+										<TableHeader>
+											<TableRow>
+												<TableHead className="w-[150px]">Tag</TableHead>
+												<TableHead>margin</TableHead>
+												<TableHead>pad</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{SPACING_TAGS.map((row) => (
+												<TableRow key={row.tag}>
+													<TableCell className="font-mono text-[11.5px] text-sky-300/90">{row.tag}</TableCell>
+													<TableCell className="text-[12px] text-muted-foreground">{row.margin}</TableCell>
+													<TableCell className="text-[12px] text-muted-foreground">{row.pad}</TableCell>
+												</TableRow>
+											))}
+										</TableBody>
+									</Table>
+								</div>
+
+								<CodeBlock label="room around blocks">{`<box pad=12 margin=0,24>
+  <align to=center><bold>THE CORNER CAFE</bold></align>
+</box>
+<image margin=-240,0>logo</image>
+<align to=center><qr margin=15,0>https://natroutter.fi</qr></align>
+<barcode type=CODE128 margin-top=30 margin-bottom=0>ORDER-1234</barcode>
+<feed lines=3>
+<cut>`}</CodeBlock>
+
+								<P>
+									The box holds its title 12 dots in from its border on every side, and stands 24 dots in from each edge
+									of the paper. The logo loses whatever blank rows it has above and below, and none of its ink. The QR
+									code has half a line above and below it, so it costs one line more than it would without. The barcode
+									has a whole line above it and nothing after it, where it would have been fed on to the next line. The
+									feed leaves three blank lines above the cut.
+								</P>
 							</Col>
 						</Split>
 					</DocSection>
