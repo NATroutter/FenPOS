@@ -59,6 +59,9 @@ const QR_CONTENT = "https://cafe.example/o/123";
 /** Where a PNG's IHDR chunk keeps the image's height: after the signature, chunk header and width. */
 const PNG_HEIGHT_OFFSET = 20;
 
+/** A block printed with no room around it. */
+const UNPLACED = { feedBeforeLines: 0, insetLeftFraction: 0, insetRightFraction: 0 };
+
 /** The width of the printer these previews are compiled against. */
 const COLUMNS = 32;
 
@@ -90,7 +93,9 @@ function drawn(spec: SymbolSpec) {
 		spec,
 		svg: symbolSvg(spec),
 		heightLines: geometry.heightLines,
+		inkedLines: geometry.heightDots / LINE_PITCH_DOTS,
 		widthFraction: geometry.widthDots / dotWidth(COLUMNS),
+		...UNPLACED,
 	};
 }
 
@@ -115,6 +120,7 @@ async function dithered(widthPercent: number, columns: number) {
 		heightLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS),
 		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / dotWidth(columns),
+		...UNPLACED,
 	};
 }
 
@@ -225,6 +231,35 @@ describe("preview", () => {
 		// A pulse touches no paper, so it may not lengthen the receipt.
 		expect(result.outputLines).toBe(1);
 		expect(result.lines?.[0].blocks).toEqual([]);
+	});
+
+	it("counts the blank lines a feed leaves, so the sheet can draw each of them", async () => {
+		const result = await preview(deviceId, "Total<feed lines=3>\n<cut>");
+
+		expect(result.lines?.[0].feedLines).toBe(3);
+		expect(result.lines?.[0].marker).toBe("feed 3");
+		expect(result.lines?.[1].feedLines).toBe(0);
+	});
+
+	it("places a symbol below the room above it and beside the room either side", async () => {
+		const spec = { kind: "QR", content: QR_CONTENT, size: 6 } as const;
+		const result = await preview(deviceId, `<qr margin=15,48>${QR_CONTENT}</qr>`);
+
+		const geometry = symbolGeometry(spec);
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({
+			feedBeforeLines: 0.5,
+			insetLeftFraction: 48 / dotWidth(COLUMNS),
+			insetRightFraction: 48 / dotWidth(COLUMNS),
+			heightLines: Math.ceil((15 + geometry.heightDots + 15) / LINE_PITCH_DOTS),
+		});
+	});
+
+	it("places a drawn line below the feed its elements ask for", async () => {
+		const result = await preview(deviceId, `<text font=${FONT_ASSET} size=24 margin-top=30>Hi</text>`);
+
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({ kind: "RASTER", feedBeforeLines: 1 });
 	});
 
 	it("leaves a line of text with neither a symbol nor a marker", async () => {

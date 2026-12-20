@@ -1,5 +1,6 @@
 "use client";
 
+import { type BlockRoom, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import type { SymbolSpec } from "@/lib/markup/blocks";
 
 /**
@@ -46,23 +47,32 @@ function describeSymbol(spec: SymbolSpec): string {
  * to its box rather than stretching to it: a square QR code stays square and stays unambiguous to a
  * scanner. What is left over inside the block is paper the symbol does not ink — partly the two
  * scales differing, partly the rounding up to a whole line that the budget charged for.
+ *
+ * The symbol is drawn as tall as the lines it covers, below the feed before it and between the
+ * insets either side, so what is left under it is the feed after and that rounding.
  */
 export function SymbolPreview({
 	spec,
 	svg,
 	heightLines,
+	inkedLines,
 	widthFraction,
 	lineHeightPx,
+	room,
 }: {
 	spec: SymbolSpec;
 	/** The symbol, already drawn by the module that measured it. */
 	svg: string;
 	/** Printed lines this symbol occupies, as the compiler charged it against the line budget. */
 	heightLines: number;
+	/** Lines the symbol itself covers, between the feeds above and below it. */
+	inkedLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
 	/** The preview's own line height, so the symbol occupies the rows it was charged. */
 	lineHeightPx: number;
+	/** The feeds and insets around it, drawn at the scale the symbol is. */
+	room: BlockRoom;
 }) {
 	return (
 		// `lineHeight: 0` because the symbol is an inline image and would otherwise sit on a text
@@ -83,9 +93,10 @@ export function SymbolPreview({
 				alt={describeSymbol(spec)}
 				style={{
 					display: "inline-block",
-					height: "100%",
+					height: `${inkedLines * lineHeightPx}px`,
 					width: `${Math.min(widthFraction, 1) * 100}%`,
 					verticalAlign: "top",
+					...placementStyle(room, lineHeightPx),
 				}}
 			/>
 		</div>

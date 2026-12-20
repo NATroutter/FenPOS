@@ -1,5 +1,6 @@
 "use client";
 
+import { type BlockRoom, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import { DitheredImage } from "@/components/panel/dithered-image";
 
 /**
@@ -33,6 +34,10 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  * The picture is therefore drawn to both figures rather than fitted inside them. That stretches it
  * by the same 3% or so every line of text on this sheet already has, which is too little to see,
  * and an image's job on a receipt is to occupy the paper it occupies.
+ *
+ * The room the job asked for is drawn at the same scale: the feed before as white paper above the
+ * picture, the insets as paper kept clear either side of it, and the feed after as whatever of the
+ * charged lines is left below it.
  */
 export function ImagePreview({
 	reference,
@@ -41,6 +46,7 @@ export function ImagePreview({
 	inkedLines,
 	widthFraction,
 	lineHeightPx,
+	room,
 }: {
 	/**
 	 * What the tag named: a stored image, or a URL.
@@ -59,6 +65,8 @@ export function ImagePreview({
 	widthFraction: number;
 	/** The preview's own line height, so the image occupies the rows it was charged. */
 	lineHeightPx: number;
+	/** The feeds and insets around it. */
+	room: BlockRoom;
 }) {
 	return (
 		// `lineHeight: 0` because the image is inline and would otherwise sit on a text baseline,
@@ -78,6 +86,7 @@ export function ImagePreview({
 					width: `${Math.min(widthFraction, 1) * 100}%`,
 					height: `${inkedLines * lineHeightPx}px`,
 					verticalAlign: "top",
+					...placementStyle(room, lineHeightPx),
 				}}
 			/>
 		</div>

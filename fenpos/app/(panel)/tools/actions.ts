@@ -1,5 +1,6 @@
 "use server";
 
+import type { BlockRoom } from "@/app/(panel)/tools/paper-spacing";
 import { listAssets, rasterFor } from "@/lib/assets/asset-service";
 import { rasterToPngDataUrl } from "@/lib/assets/preview";
 import { panelQuery } from "@/lib/auth/panel-action";
@@ -12,9 +13,9 @@ import { compilePreviewWithContext, faultOf } from "@/lib/jobs/preview";
 import { sendRawWrite } from "@/lib/link/commands";
 import { logger } from "@/lib/logger";
 import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolSvg } from "@/lib/markup/blocks";
-import { type CompileSettings, layOut } from "@/lib/markup/compiler";
-import { imageGeometry } from "@/lib/markup/images";
+import { type CompileSettings, layOut, placeImage } from "@/lib/markup/compiler";
 import type { Directive, Line as ModelLine } from "@/lib/markup/model";
+import { type Placement, placedLines } from "@/lib/markup/placement";
 import { booleanSetting, integerSetting } from "@/lib/settings/settings-service";
 import type { VariableKind } from "@/lib/variables/definition";
 import { evaluateVariable, type Formatting, type PrintContext } from "@/lib/variables/evaluate";
@@ -36,8 +37,8 @@ import { listVariables, type StoredVariable } from "@/lib/variables/variable-ser
  * block on screen is the block that was paid for — at the height it was paid for, and at its true
  * share of the paper's width. The browser is given no measurements to make.
  */
-interface DrawnBlock {
-	/** Printed lines this block occupies, as charged against `maxOutputLines`. */
+interface DrawnBlock extends BlockRoom {
+	/** Printed lines this block occupies, as charged against `maxOutputLines`, its feeds included. */
 	heightLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
@@ -55,6 +56,8 @@ export interface PreviewSymbol extends DrawnBlock {
 	spec: SymbolSpec;
 	/** The symbol itself, as an SVG document. */
 	svg: string;
+	/** Lines of paper the symbol itself covers, between the feeds above and below it. */
+	inkedLines: number;
 }
 
 /**
@@ -119,6 +122,8 @@ export interface PreviewLine {
 	blocks: PreviewBlock[];
 	/** Directives that print nothing, drawn as a marker rather than as blank paper. */
 	marker: string | null;
+	/** The blank lines this line's `<feed>` leaves, which the sheet may draw one by one. */
+	feedLines: number;
 }
 
 /** One thing wrong with the markup, worded and positioned as the API would report it. */
@@ -238,6 +243,7 @@ async function compilePreviewFor(deviceId: string, source: string, linefeed: Lin
 				align: line.align as PreviewLine["align"],
 				blocks: await blocksOf(laidOut[index], settings),
 				marker: describe(laidOut[index]),
+				feedLines: feedLinesOf(laidOut[index]),
 				spans: line.spans,
 			});
 		}
@@ -322,10 +328,12 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
 				spec: measured.spec,
 				svg: symbolSvg(measured.spec),
 				heightLines: measured.heightLines,
+				inkedLines: measured.heightDots / LINE_PITCH_DOTS,
 				widthFraction: measured.widthDots / paperDots,
+				...roomOf(measured.placement, paperDots),
 			});
 		} else if (directive.kind === "IMAGE") {
-			blocks.push(await drawnImage(directive.ref, directive.widthPercent, settings));
+			blocks.push(await drawnImage(directive, settings));
 		} else if (directive.kind === "RASTER") {
 			blocks.push({
 				kind: "RASTER",
@@ -333,6 +341,7 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
 				heightLines: directive.heightLines,
 				inkedLines: directive.raster.heightDots / LINE_PITCH_DOTS,
 				widthFraction: 1,
+				...roomOf(directive.placement, paperDots),
 			});
 		}
 	}
@@ -355,33 +364,63 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
  * measures across in columns and down in lines, and the two do not agree on what a dot is, so a
  * share of the paper's *width* is the only figure that answers "does this fit across my 32 columns".
  *
- * @param ref the reference as written between the tags
- * @param widthPercent the tag's `width` attribute: the share of the paper's width to print at
+ * Its room comes from `placeImage`, which the compiler placed the image with, and a negative margin
+ * has already trimmed the dots it hands back, so what is drawn is what is sent.
+ *
+ * @param directive the image, with the share of the paper it prints at and the room around it
  * @param settings the compile settings, carrying the paper width and what the pre-pass resolved
  * @returns the image as the preview draws it
  * @throws Error if the reference was never resolved, which the compile above would already have
  *         failed on: `resolveImages` must run first
  */
-async function drawnImage(ref: string, widthPercent: number, settings: CompileSettings): Promise<PreviewImage> {
-	const source = settings.images.get(ref);
-	if (!source) {
+async function drawnImage(
+	directive: Extract<Directive, { kind: "IMAGE" }>,
+	settings: CompileSettings,
+): Promise<PreviewImage> {
+	const ref = directive.ref;
+	if (!settings.images.has(ref)) {
 		throw new Error(`The image '${ref}' was not resolved before previewing; resolveImages must run first`);
 	}
 
-	const { widthDots, heightLines } = imageGeometry(source, widthPercent, settings.columns);
-	const raster = source.inline?.get(widthDots) ?? (await rasterFor(ref, widthDots));
+	const placed = placeImage(directive, settings);
+	const paperDots = dotWidth(settings.columns);
+	const raster = placed.raster ?? (await rasterFor(ref, placed.widthDots));
 
 	return {
 		kind: "IMAGE",
 		ref,
 		png: await rasterToPngDataUrl(raster),
-		heightLines,
+		heightLines: placedLines(placed.heightDots, placed.placement),
 		// The raster's own height rather than the geometry's, though `images.test.ts` pins them to
 		// each other against jimp's resize: if they ever came apart, drawing the dots that exist is
 		// what would make it visible instead of quietly squashing them into what was charged.
 		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
-		widthFraction: raster.widthDots / dotWidth(settings.columns),
+		widthFraction: raster.widthDots / paperDots,
+		...roomOf(placed.placement, paperDots),
 	};
+}
+
+/**
+ * The room around a block, as shares of the paper the preview can draw.
+ *
+ * @param placement the feeds and insets the compiler measured
+ * @param paperDots the paper's printable width
+ */
+function roomOf(placement: Placement, paperDots: number): BlockRoom {
+	return {
+		feedBeforeLines: placement.feedBefore / LINE_PITCH_DOTS,
+		insetLeftFraction: placement.insetLeft / paperDots,
+		insetRightFraction: placement.insetRight / paperDots,
+	};
+}
+
+/**
+ * The blank lines a line's feeds leave.
+ *
+ * @param line the laid-out line
+ */
+function feedLinesOf(line: ModelLine): number {
+	return line.directives.reduce((sum, directive) => sum + (directive.kind === "FEED" ? directive.lines : 0), 0);
 }
 
 /**
@@ -391,7 +430,7 @@ async function drawnImage(ref: string, widthPercent: number, settings: CompileSe
  * @param directive one of a line's directives
  * @returns what to draw and how big it is, or null
  */
-function measuredSymbol(directive: Directive): { spec: SymbolSpec; heightLines: number; widthDots: number } | null {
+function measuredSymbol(directive: Directive): (SymbolSize & { spec: SymbolSpec }) | null {
 	switch (directive.kind) {
 		case "QR":
 			return { spec: { kind: "QR", content: directive.content, size: directive.size }, ...size(directive) };
@@ -407,9 +446,21 @@ function measuredSymbol(directive: Directive): { spec: SymbolSpec; heightLines: 
 	}
 }
 
-/** The measured size a symbol directive carries. */
-function size(directive: { heightLines: number; widthDots: number }): { heightLines: number; widthDots: number } {
-	return { heightLines: directive.heightLines, widthDots: directive.widthDots };
+interface SymbolSize {
+	heightLines: number;
+	heightDots: number;
+	widthDots: number;
+	placement: Placement;
+}
+
+/** The measured size a symbol directive carries, and the room around it. */
+function size(directive: Extract<Directive, { kind: "QR" | "BARCODE" | "PDF417" }>): SymbolSize {
+	return {
+		heightLines: directive.heightLines,
+		heightDots: directive.heightDots,
+		widthDots: directive.widthDots,
+		placement: directive.placement,
+	};
 }
 
 /** The outcome of sending something to a printer. */

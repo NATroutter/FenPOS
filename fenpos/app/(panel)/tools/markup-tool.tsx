@@ -45,8 +45,9 @@ import { DevicePicker } from "@/app/(panel)/tools/device-picker";
 import { editorTheme } from "@/app/(panel)/tools/editor-theme";
 import { InsertDialog, type InsertTag } from "@/app/(panel)/tools/insert-dialog";
 import { markupLanguage, showMarkupErrors, showPrintWidth } from "@/app/(panel)/tools/markup-language";
+import { markerRows } from "@/app/(panel)/tools/paper-spacing";
 import { ImagePreview } from "@/components/panel/image-preview";
-import { useSessionState } from "@/components/panel/session-state";
+import { useLocalState, useSessionState } from "@/components/panel/session-state";
 import { SymbolPreview } from "@/components/panel/symbol-preview";
 import { Button } from "@/components/ui/button";
 import { Card, CardActions, CardContent, CardHeader } from "@/components/ui/card";
@@ -58,6 +59,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { Linefeed } from "@/lib/domain/enums";
 import { type InsertData, markupEdit, variableEdit } from "@/lib/markup/editing";
 import type { VariableName } from "@/lib/markup/editor-language";
@@ -95,6 +97,11 @@ function useMarkupExtensions(fonts: readonly string[], variables: readonly Varia
  */
 const GUIDE_ON = "on";
 const GUIDE_OFF = "off";
+
+/** Whether the paper preview draws every blank line a `<feed>` leaves, in words for the same reason. */
+const FEED_LINES_ON = "on";
+const FEED_LINES_OFF = "off";
+const FEED_LINES_SWITCH = "tools-markup-feed-lines";
 
 /**
  * How long a toolbar action keeps pulling focus back to the editor.
@@ -362,7 +369,7 @@ const EXAMPLES: Example[] = [
 				"<align to=center><size width=2 height=2>WEATHER</size></align>",
 				"<align to=center>Wed, Sep 09 2026 . 08:00 . NEW YORK</align>",
 				"<hr>",
-				"<box border=single pad=1>",
+				"<box border=single pad=6>",
 				"  <align to=center><size width=2 height=2>68F</size></align>",
 				"  <align to=center><bold>Partly cloudy</bold></align>",
 				"  <align to=center>H 76F    L 62F</align>",
@@ -1145,6 +1152,10 @@ export function MarkupTool({
 	// a thing to reach for while laying out a table of prices, not to have standing there by default.
 	const [guide, setGuide] = useSessionState("tools.markup.guide", GUIDE_OFF);
 	const guideOn = guide === GUIDE_ON;
+	// Off unless asked for, and remembered across visits rather than per session: how the sheet draws
+	// a feed is a preference about the tool, not part of the receipt being drafted.
+	const [feedLines, setFeedLines] = useLocalState("tools.markup.feedLines", FEED_LINES_OFF);
+	const feedLinesOn = feedLines === FEED_LINES_ON;
 	const split = clampSplit(Number.parseFloat(storedSplit));
 	const setSplit = useCallback((percent: number) => setStoredSplit(String(clampSplit(percent))), [setStoredSplit]);
 
@@ -1496,9 +1507,24 @@ export function MarkupTool({
 							{/* The measurements sit with the verdict below, beside what they describe.
 					    Repeating them here would state the same numbers twice. */}
 							{compiling ? <Spinner className="size-3.5" /> : null}
+							<div className="flex shrink-0 items-center gap-2">
+								<Switch
+									id={FEED_LINES_SWITCH}
+									size="sm"
+									checked={feedLinesOn}
+									onCheckedChange={(checked) => setFeedLines(checked ? FEED_LINES_ON : FEED_LINES_OFF)}
+								/>
+								<label htmlFor={FEED_LINES_SWITCH} className="text-[12px] text-muted-foreground">
+									Show feed lines
+								</label>
+							</div>
 						</CardHeader>
 						<CardContent className="flex min-h-0 flex-1 flex-col pt-4">
-							{result && result.errors.length > 0 ? <Problems errors={result.errors} /> : <Paper result={result} />}
+							{result && result.errors.length > 0 ? (
+								<Problems errors={result.errors} />
+							) : (
+								<Paper result={result} showFeedLines={feedLinesOn} />
+							)}
 
 							{/* Only when it compiles. A failing preview already says everything there is to say
 					    where the paper would have been, and a second verdict under it would be one
@@ -1799,7 +1825,7 @@ function LinefeedPicker({ value, onChange }: { value: string; onChange: (next: s
  * compiler charged for it: a QR code that pushes a receipt past its line limit takes up as much of
  * the sheet here as it will there.
  */
-function Paper({ result }: { result: PreviewResult | null }) {
+function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFeedLines: boolean }) {
 	if (!result?.lines) {
 		return <p className="flex-1 text-[12px] text-subtle-foreground">Type something to see it laid out.</p>;
 	}
@@ -1849,8 +1875,10 @@ function Paper({ result }: { result: PreviewResult | null }) {
 												spec={block.spec}
 												svg={block.svg}
 												heightLines={block.heightLines}
+												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
 												lineHeightPx={PAPER_LINE_HEIGHT_PX}
+												room={block}
 											/>
 										) : (
 											<ImagePreview
@@ -1860,6 +1888,7 @@ function Paper({ result }: { result: PreviewResult | null }) {
 												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
 												lineHeightPx={PAPER_LINE_HEIGHT_PX}
+												room={block}
 											/>
 										)}
 									</div>,
@@ -1927,8 +1956,12 @@ function Paper({ result }: { result: PreviewResult | null }) {
 							// Under whatever printed, because a cut, a feed or a drawer pulse happens after
 							// the line it was written on. It marks paper the printer never inks, so it is
 							// drawn in grey and costs the receipt nothing.
-							if (line.marker) {
-								rows.push(<Marker key={`${lineKey(index, line)}:marker`} align={line.align} text={line.marker} />);
+							// With feed lines shown, a feed is drawn as the blank lines it leaves, each one
+							// carrying its marker, so the sheet is as long as the paper will be.
+							for (const [markerIndex, text] of markerRows(line.marker, line.feedLines, showFeedLines).entries()) {
+								rows.push(
+									<Marker key={`${lineKey(index, line)}:marker:${markerIndex}`} align={line.align} text={text} />,
+								);
 							}
 
 							// An element that produced nothing at all is still a line of blank paper, and an

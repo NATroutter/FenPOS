@@ -22,21 +22,44 @@ import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
  * @returns the current value and a setter, as `useState` does
  */
 export function useSessionState(key: string, initial: string): [string, Dispatch<SetStateAction<string>>] {
+	return useStoredState("session", key, initial);
+}
+
+/**
+ * A string state that survives closing the browser, for a preference rather than a draft.
+ *
+ * Local storage rather than session storage, because a choice about how the tool looks is one the
+ * operator made once and expects to find again tomorrow. Read after mount for the reason
+ * {@link useSessionState} is.
+ *
+ * @param key storage key, namespaced by the tool that owns it
+ * @param initial the value before anything has been stored
+ * @returns the current value and a setter, as `useState` does
+ */
+export function useLocalState(key: string, initial: string): [string, Dispatch<SetStateAction<string>>] {
+	return useStoredState("local", key, initial);
+}
+
+function useStoredState(
+	lifetime: "session" | "local",
+	key: string,
+	initial: string,
+): [string, Dispatch<SetStateAction<string>>] {
 	const [value, setValue] = useState(initial);
 	const [restored, setRestored] = useState(false);
 
 	useEffect(() => {
 		try {
-			const stored = window.sessionStorage.getItem(key);
+			const stored = storage(lifetime).getItem(key);
 			if (stored !== null) {
 				setValue(stored);
 			}
 		} catch {
-			// Session storage is unavailable in some privacy modes. The tool still works; it
-			// simply forgets, which is the behaviour it had before this hook existed.
+			// Storage is unavailable in some privacy modes. The tool still works. It simply
+			// forgets, which is the behaviour it had before this hook existed.
 		}
 		setRestored(true);
-	}, [key]);
+	}, [lifetime, key]);
 
 	useEffect(() => {
 		// Not before the restore has run, or the initial value would overwrite what was stored.
@@ -44,11 +67,15 @@ export function useSessionState(key: string, initial: string): [string, Dispatch
 			return;
 		}
 		try {
-			window.sessionStorage.setItem(key, value);
+			storage(lifetime).setItem(key, value);
 		} catch {
 			// Quota or privacy mode; nothing to do but keep working.
 		}
-	}, [key, value, restored]);
+	}, [lifetime, key, value, restored]);
 
 	return [value, setValue];
+}
+
+function storage(lifetime: "session" | "local"): Storage {
+	return lifetime === "session" ? window.sessionStorage : window.localStorage;
 }
