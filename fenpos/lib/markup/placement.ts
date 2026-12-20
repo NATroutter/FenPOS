@@ -76,8 +76,8 @@ export function requireRoomBeside(
 /**
  * Refuses a pad inside a box or a table's cells that leaves none of the width for what it holds.
  *
- * @param tag `box`, whose border and pad are measured against its own width, or `table`, whose pad
- * is measured against its narrowest column
+ * @param tag `box`, whose border and pad are measured against its own width, `table`, whose pad
+ * is measured against its narrowest column, or `cell`, whose own pad is measured against its column
  * @param inside the dots its left and right border and pad take together, or a cell's pad
  * @param offered the dots the box is wide, or the narrowest column has
  * @param line the line its tag was written on
@@ -85,7 +85,7 @@ export function requireRoomBeside(
  * @throws MarkupError when the pad takes all of it
  */
 export function requireRoomInside(
-	tag: "box" | "table",
+	tag: "box" | "table" | "cell",
 	inside: number,
 	offered: number,
 	line: number,
@@ -97,7 +97,9 @@ export function requireRoomInside(
 	const message =
 		tag === "box"
 			? `This <box> takes ${inside} dots of border and pad beside its content, which leaves nothing of the ${offered} dots it is wide.`
-			: `This <table> takes ${inside} dots of pad beside each cell's content, which leaves nothing of the ${offered} dots its narrowest column has.`;
+			: tag === "cell"
+				? `This <cell> takes ${inside} dots of pad beside its content, which leaves nothing of the ${offered} dots its column has.`
+				: `This <table> takes ${inside} dots of pad beside each cell's content, which leaves nothing of the ${offered} dots its narrowest column has.`;
 	throw new MarkupError(MARKUP_ERRORS.invalidAttribute, line, column, "pad", `${message} Take pad off its sides.`);
 }
 

@@ -497,11 +497,11 @@
     }
   },
   {
-    "name": "parity: a cell with width, align, valign and shade",
-    "markup": "<table>\n<row><cell width=50 align=center valign=middle shade=light>a</cell></row>\n</table>",
+    "name": "parity: a cell with width, align, valign, shade and pad",
+    "markup": "<table>\n<row><cell width=50 align=center valign=middle shade=light pad=2 pad-top=1 pad-right=1 pad-bottom=1 pad-left=1>a</cell></row>\n</table>",
     "columns": 32,
     "codepage": "CP858",
-    "body": "{\"data\":\"<table>\\n<row><cell width=50 align=center valign=middle shade=light>a</cell></row>\\n</table>\"}",
+    "body": "{\"data\":\"<table>\\n<row><cell width=50 align=center valign=middle shade=light pad=2 pad-top=1 pad-right=1 pad-bottom=1 pad-left=1>a</cell></row>\\n</table>\"}",
     "expect": {
       "error": {
         "code": "server_rendered",

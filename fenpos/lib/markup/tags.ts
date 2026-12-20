@@ -68,11 +68,15 @@ export function sideAttribute(spacing: SpacingAttribute, side: Side): string {
  * The shorthand and the four sides of both `margin` and `pad`, every one under the same condition.
  *
  * @param appliesWhen what the tag needs before any of them means anything, or nothing when they always do
+ * @param kinds which of the two the tag takes, both unless it says otherwise
  */
-function spacingAttributes(appliesWhen?: AppliesWhen): AttributeTable {
+function spacingAttributes(
+	appliesWhen?: AppliesWhen,
+	kinds: readonly SpacingAttribute[] = [MARGIN, PAD],
+): AttributeTable {
 	const table: Record<string, AttributeSpec> = {};
 	const when = appliesWhen ? { appliesWhen } : {};
-	for (const spacing of [MARGIN, PAD]) {
+	for (const spacing of kinds) {
 		table[spacing.name] = { kind: "sides", min: spacing.min, max: spacing.max, ...when };
 		for (const side of SIDES) {
 			table[sideAttribute(spacing, side)] = {
@@ -232,7 +236,10 @@ export const TAGS: Record<string, Tag> = {
 	},
 	/** One row of a table. Holds cells and nothing else. */
 	row: { name: "row", kind: "PAIRED", attributes: {} },
-	/** One cell of a row. */
+	/**
+	 * One cell of a row. Its `pad` overrides the table's side by side for this cell alone. It takes no
+	 * margin, since the cell's edges are the table's rules.
+	 */
 	cell: {
 		name: "cell",
 		kind: "PAIRED",
@@ -241,6 +248,7 @@ export const TAGS: Record<string, Tag> = {
 			align: { kind: "enum", values: ["left", "center", "right"] },
 			valign: { kind: "enum", values: ["top", "middle", "bottom"] },
 			shade: { kind: "enum", values: ["none", "light", "dark", "black"] },
+			...spacingAttributes(undefined, [PAD]),
 		},
 	},
 	/** A chart of the series it encloses, drawn as `type`. */

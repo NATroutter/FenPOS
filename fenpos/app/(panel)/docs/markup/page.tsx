@@ -155,7 +155,7 @@ const TAGS: { syntax: string; meaning: string }[] = [
 	{ syntax: "<row>…</row>", meaning: "One row of a table. Holds cells and nothing else." },
 	{
 		syntax: "<cell>…</cell>",
-		meaning: "One cell of a row, sized by width and its content placed by align, valign and shade.",
+		meaning: "One cell of a row, sized by width, padded by pad and its content placed by align, valign and shade.",
 	},
 	{
 		syntax: "<chart type=bar>…</chart>",
@@ -214,6 +214,7 @@ const LAYOUT_ATTRIBUTES: { tag: string; attribute: string; values: string; fallb
 	{ tag: "cell", attribute: "align", values: "left, center, right", fallback: "left" },
 	{ tag: "cell", attribute: "valign", values: "top, middle, bottom", fallback: "middle" },
 	{ tag: "cell", attribute: "shade", values: "none, light, dark, black", fallback: "none" },
+	{ tag: "cell", attribute: "pad", values: "0–240 dots, 1 to 4 sides", fallback: "the table's pad" },
 ];
 
 /**
@@ -232,6 +233,11 @@ const SPACING_TAGS: { tag: string; margin: string; pad: string }[] = [
 		tag: "<table>",
 		margin: "Room outside its border. Side room narrows the table, and its width is a share of what is left.",
 		pad: "Room inside every cell, between its rules and what it holds. 6 dots a side when left off.",
+	},
+	{
+		tag: "<cell>",
+		margin: "Not taken. A cell's edges are the table's rules.",
+		pad: "Room inside this cell alone. Each side it sets replaces the table's pad on that side.",
 	},
 	{
 		tag: "<chart>, <bar>",
@@ -943,8 +949,10 @@ export default async function MarkupDocsPage() {
 								<P>
 									Only <Mono>&lt;box&gt;</Mono> and <Mono>&lt;table&gt;</Mono> draw a border with an inside to pad. A
 									box pads inside its own border and a table inside every one of its cells, 6 dots a side when{" "}
-									<Mono>pad</Mono> is left off. On every other tag <Mono>pad</Mono> is room outside the ink as well,
-									added to the margin, so <Mono>margin=6 pad=6</Mono> on a QR code is 12 dots a side.
+									<Mono>pad</Mono> is left off. A <Mono>&lt;cell&gt;</Mono> can set its own <Mono>pad</Mono>, which
+									replaces the table's on each side it sets and leaves the others alone. On every other tag{" "}
+									<Mono>pad</Mono> is room outside the ink as well, added to the margin, so <Mono>margin=6 pad=6</Mono>{" "}
+									on a QR code is 12 dots a side.
 								</P>
 
 								<P>
@@ -978,8 +986,9 @@ export default async function MarkupDocsPage() {
 									sits in, is refused with <ErrorRef code="invalid_attribute" />, as a symbol too wide for what its room
 									leaves is refused with <ErrorRef code="symbol_too_wide" />. The same goes for a written{" "}
 									<Mono>pad</Mono> inside: a box whose border and pad take all of its width, or a table whose pad takes
-									all of its narrowest column, is refused with <ErrorRef code="invalid_attribute" />. The half cell a
-									box or a cell pads by when no <Mono>pad</Mono> is written is never refused.
+									all of its narrowest column, or a cell whose pad takes all of its column, is refused with{" "}
+									<ErrorRef code="invalid_attribute" />. The half cell a box or a cell pads by when no <Mono>pad</Mono>{" "}
+									is written is never refused.
 								</P>
 
 								<P>

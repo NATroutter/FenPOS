@@ -368,6 +368,39 @@ describe("TableNode", () => {
 		expectRasterToMatchGolden(raster, "table-sudoku");
 	});
 
+	it("draws a row of empty cells one line tall, as tall as a row holding text", () => {
+		const height = (cells: string) =>
+			renderRasterLine(parseDocument(`<table>\n<row>${cells}</row>\n</table>`).nodes, context).heightDots;
+
+		expect(height("<cell></cell><cell shade=black></cell>")).toBe(height("<cell>1</cell><cell shade=black></cell>"));
+	});
+
+	it("pads one cell by its own pad, over the table's on the sides it sets", () => {
+		const height = (table: string, cell: string) =>
+			renderRasterLine(
+				parseDocument(`<table border=none ${table}>\n<row><cell ${cell}>1</cell><cell>2</cell></row>\n</table>`).nodes,
+				context,
+			).heightDots;
+
+		// The row is as tall as its tallest cell, so the cell's 20 dots above and below set it.
+		expect(height("pad=6", "pad=20")).toBe(24 + 40);
+		// Only the top is the cell's own: its bottom keeps the table's 6.
+		expect(height("pad=6", "pad-top=20")).toBe(24 + 20 + 6);
+		// A cell padding less than the table leaves the row to its neighbour, which keeps the table's.
+		expect(height("pad=10", "pad=0")).toBe(24 + 20);
+	});
+
+	it("refuses a cell whose own pad takes all of its column", () => {
+		const draw = () =>
+			renderRasterLine(
+				parseDocument("<table>\n<row><cell pad=0,200>1</cell><cell>2</cell></row>\n</table>").nodes,
+				context,
+			);
+
+		expect(draw).toThrow(/This <cell> takes 400 dots of pad/);
+		expect(thrownBy(draw)).toMatchObject({ code: MARKUP_ERRORS.invalidAttribute, line: 2, column: 6 });
+	});
+
 	it("inverts a black cell and aligns vertically", () => {
 		expectRasterToMatchGolden(
 			renderRasterLine(

@@ -492,6 +492,12 @@ function padWrittenAt(node: BlockNode): { line: number; column: number } | null 
 	return written ? { line: node.line, column: node.column } : null;
 }
 
+/** Where a cell's own `pad` was written, or null when it left the table's alone. */
+function cellPadAt(cell: BlockNode): { line: number; column: number; tag: "cell" } | null {
+	const written = padWrittenAt(cell);
+	return written ? { ...written, tag: "cell" } : null;
+}
+
 /** The room a `pad` asks for on each side, with the half cell on any side it leaves alone. */
 function padding(node: BlockNode): Record<Side, number> {
 	const pad = readSides(node.attributes, PAD);
@@ -596,6 +602,10 @@ interface TableCell {
 	valign: CellVAlign;
 	/** The share of the table this cell's column claims, or null when it takes an equal one. */
 	widthPercent: number | null;
+	/** The room inside this cell: its own pad side by side, and the table's on any side it left alone. */
+	pad: Record<Side, number>;
+	/** Where a pad that applies to this cell was written, its own or the table's, for a refusal to point at. */
+	padAt: { line: number; column: number; tag: "cell" | "table" } | null;
 	line: number;
 	column: number;
 }
@@ -636,9 +646,8 @@ class TableNode implements LayoutNode {
 	private readonly widthPercent: number;
 	private readonly border: BorderKind;
 	private readonly group: number | null;
-	/** The room inside every cell, between its rules and its content. */
+	/** The table's own pad, which a row with no cells in it still keeps. */
 	private readonly pad: Record<Side, number>;
-	private readonly padAt: { line: number; column: number } | null;
 	private readonly rows: TableCell[][];
 	private readonly columnCount: number;
 	private measuredAt = -1;
@@ -649,16 +658,28 @@ class TableNode implements LayoutNode {
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
 		this.group = (node.attributes.group as number | undefined) ?? null;
 		this.pad = padding(node);
-		this.padAt = padWrittenAt(node);
+		const tablePad = this.pad;
+		const tableWritten = padWrittenAt(node);
+		const tablePadAt = tableWritten ? { ...tableWritten, tag: "table" as const } : null;
 		this.rows = childBlocks(node, "row").map((row) =>
-			childBlocks(row, "cell").map((cell) => ({
-				flow: buildFlow(cell.children, context, cellAlign(cell), 0, true),
-				shade: (cell.attributes.shade as CellShade | undefined) ?? "none",
-				valign: (cell.attributes.valign as CellVAlign | undefined) ?? "middle",
-				widthPercent: (cell.attributes.width as number | undefined) ?? null,
-				line: cell.line,
-				column: cell.column,
-			})),
+			childBlocks(row, "cell").map((cell) => {
+				const own = readSides(cell.attributes, PAD);
+				return {
+					flow: buildFlow(cell.children, context, cellAlign(cell), 0, true),
+					shade: (cell.attributes.shade as CellShade | undefined) ?? "none",
+					valign: (cell.attributes.valign as CellVAlign | undefined) ?? "middle",
+					widthPercent: (cell.attributes.width as number | undefined) ?? null,
+					pad: {
+						top: own.top ?? tablePad.top,
+						right: own.right ?? tablePad.right,
+						bottom: own.bottom ?? tablePad.bottom,
+						left: own.left ?? tablePad.left,
+					},
+					padAt: cellPadAt(cell) ?? tablePadAt,
+					line: cell.line,
+					column: cell.column,
+				};
+			}),
 		);
 		// The longest row: a short row leaves empty cells rather than widening the ones it has, so
 		// that two rows of a table line up even when one of them stops early.
@@ -684,7 +705,7 @@ class TableNode implements LayoutNode {
 			for (let column = 0; column < this.columnCount; column++) {
 				const cell = row[column];
 				if (cell) {
-					paintCell(canvas, cell, cellLeft, cellTop, grid.columns[column], grid.rows[index], this.pad);
+					paintCell(canvas, cell, cellLeft, cellTop, grid.columns[column], grid.rows[index]);
 				}
 				cellLeft += grid.columns[column];
 			}
@@ -728,25 +749,35 @@ class TableNode implements LayoutNode {
 		const inset = BORDER_INSET[this.border];
 		const width = Math.floor((availableWidth * this.widthPercent) / 100);
 		const columns = this.columnWidths(Math.max(0, width - 2 * inset));
-		if (this.padAt && columns.length > 0) {
-			requireRoomInside(
-				"table",
-				this.pad.left + this.pad.right,
-				Math.min(...columns),
-				this.padAt.line,
-				this.padAt.column,
-			);
+		for (const row of this.rows) {
+			for (const [index, cell] of row.entries()) {
+				if (cell.padAt) {
+					requireRoomInside(
+						cell.padAt.tag,
+						cell.pad.left + cell.pad.right,
+						columns[index] ?? 0,
+						cell.padAt.line,
+						cell.padAt.column,
+					);
+				}
+			}
 		}
-		const rows = this.rows.map(
-			(row) =>
-				row.reduce(
-					(tallest, cell, index) =>
-						Math.max(tallest, cell.flow.measure(cellWidth(columns[index] ?? 0, this.pad)).height),
-					0,
-				) +
-				this.pad.top +
-				this.pad.bottom,
-		);
+		// A row of empty cells is one blank line tall, the way an empty line of text is, rather than
+		// nothing at all. Without that a grid whose blank squares hold no text, a crossword's, came out
+		// with its empty rows squashed down to their padding. Each cell then adds its own pad, and the
+		// row is as tall as its tallest cell.
+		const rows = this.rows.map((row) => {
+			const contents = row.map((cell, index) => cell.flow.measure(cellWidth(columns[index] ?? 0, cell.pad)).height);
+			if (row.length === 0) {
+				return LINE_HEIGHT_DOTS + this.pad.top + this.pad.bottom;
+			}
+			const empty = contents.every((height) => height === 0);
+			return row.reduce(
+				(tallest, cell, index) =>
+					Math.max(tallest, (empty ? LINE_HEIGHT_DOTS : contents[index]) + cell.pad.top + cell.pad.bottom),
+				0,
+			);
+		});
 
 		return {
 			columns,
@@ -924,15 +955,8 @@ function tracks(sizes: number[], start: number, gap: number): Rule[] {
  * once the flow has drawn turns its dots into the unlit ones — white text, on the black the rest
  * of the fill left standing.
  */
-function paintCell(
-	canvas: Canvas,
-	cell: TableCell,
-	x: number,
-	y: number,
-	width: number,
-	height: number,
-	pad: Record<Side, number>,
-): void {
+function paintCell(canvas: Canvas, cell: TableCell, x: number, y: number, width: number, height: number): void {
+	const pad = cell.pad;
 	const innerX = x + pad.left;
 	const innerY = y + pad.top;
 	const innerWidth = cellWidth(width, pad);
