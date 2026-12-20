@@ -794,8 +794,8 @@ function verifyFenposSignature(secret, body, header, toleranceSeconds = 300) {
     {
       "align": "LEFT",
       "spans": [
-        { "text": "Coffee", "bold": false, "underline": 0, "invert": false, "widthMult": 1 },
-        { "text": "                          2.50", "bold": false, "underline": 0, "invert": false, "widthMult": 1 }
+        { "text": "Coffee", "bold": false, "underline": 0, "invert": false, "widthMult": 1, "heightMult": 1 },
+        { "text": "                          2.50", "bold": false, "underline": 0, "invert": false, "widthMult": 1, "heightMult": 1 }
       ]
     }
   ],

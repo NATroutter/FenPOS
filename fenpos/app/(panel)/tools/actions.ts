@@ -116,7 +116,7 @@ export type PreviewBlock = PreviewSymbol | PreviewImage | PreviewRaster;
 
 /** One line as the paper preview renders it. */
 export interface PreviewLine {
-	spans: { text: string; bold: boolean; underline: number; invert: boolean; widthMult: number }[];
+	spans: { text: string; bold: boolean; underline: number; invert: boolean; widthMult: number; heightMult: number }[];
 	align: "LEFT" | "CENTER" | "RIGHT";
 	/** Symbols and images printed on this line, drawn at the height they were charged. */
 	blocks: PreviewBlock[];

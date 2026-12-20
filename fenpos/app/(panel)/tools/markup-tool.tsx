@@ -1796,33 +1796,7 @@ function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFe
 							if (line.spans.some((span) => span.text.length > 0)) {
 								rows.push(
 									...toPaperRows(line, result.columns).map((row, rowIndex) => (
-										<div
-											key={`${lineKey(index, line)}:${rowIndex}`}
-											className="whitespace-pre"
-											style={{ textAlign: align(line.align) }}
-										>
-											{row.map((span, spanIndex) => (
-												<span
-													key={`${index}:${rowIndex}:${spanIndex}:${span.text}`}
-													style={{
-														fontWeight: span.bold ? 700 : 400,
-														textDecoration: span.underline > 0 ? "underline" : undefined,
-														// A double-width character occupies two columns on paper, so it must occupy
-														// two here. In `ch` that is exact; the old `0.6em` was a guess that drifted
-														// further from the truth the longer the span.
-														letterSpacing: span.widthMult > 1 ? `${span.widthMult - 1}ch` : undefined,
-														// Letter spacing is added after the last character too, which would push
-														// everything after it — and shift a centred line — by a column it does not
-														// occupy on paper.
-														marginInlineEnd: span.widthMult > 1 ? `${-(span.widthMult - 1)}ch` : undefined,
-														backgroundColor: span.invert ? "black" : undefined,
-														color: span.invert ? "white" : undefined,
-													}}
-												>
-													{span.text}
-												</span>
-											))}
-										</div>
+										<PaperRow key={`${lineKey(index, line)}:${rowIndex}`} row={row} align={line.align} />
 									)),
 								);
 							}
@@ -1868,6 +1842,64 @@ function Marker({ text, align: alignment }: { text: string; align: PreviewLine["
 	return (
 		<div className="whitespace-pre" style={{ textAlign: align(alignment) }}>
 			<span className="text-neutral-400">{`── ${text} ──`}</span>
+		</div>
+	);
+}
+
+/**
+ * One line of paper, with every span drawn at the size the printer prints it.
+ *
+ * A sized character is the font's own glyph stretched `widthMult` columns wide and `heightMult`
+ * lines tall, as the printer scales it, rather than a small glyph with spacing around it. The row is
+ * as tall as its tallest span, and every span sits on the row's bottom edge, the way the printer
+ * lines a sized character up with the normal ones beside it.
+ */
+function PaperRow({ row, align: rowAlign }: { row: PreviewLine["spans"]; align: PreviewLine["align"] }) {
+	const tallest = row.reduce((most, span) => Math.max(most, span.heightMult), 1);
+	return (
+		<div
+			className="flex items-end whitespace-pre"
+			style={{
+				height: `calc(${PAPER_LINE_HEIGHT} * ${tallest})`,
+				justifyContent: rowAlign === "CENTER" ? "center" : rowAlign === "RIGHT" ? "flex-end" : "flex-start",
+			}}
+		>
+			{row.map((span, spanIndex) => {
+				const face: CSSProperties = {
+					fontWeight: span.bold ? 700 : 400,
+					textDecoration: span.underline > 0 ? "underline" : undefined,
+					backgroundColor: span.invert ? "black" : undefined,
+					color: span.invert ? "white" : undefined,
+				};
+				const key = `${spanIndex}:${span.text}`;
+				if (span.widthMult === 1 && span.heightMult === 1) {
+					return (
+						<span key={key} style={face}>
+							{span.text}
+						</span>
+					);
+				}
+				// The outer box takes the room on paper, in whole columns and whole lines, so the spans
+				// after it and a centred line both land where they print. The glyphs are scaled inside
+				// it from their top left, which a transform does without moving anything around them.
+				return (
+					<span
+						key={key}
+						className="inline-block shrink-0"
+						style={{
+							width: `${span.text.length * span.widthMult}ch`,
+							height: `calc(${PAPER_LINE_HEIGHT} * ${span.heightMult})`,
+						}}
+					>
+						<span
+							className="inline-block origin-top-left"
+							style={{ ...face, transform: `scale(${span.widthMult}, ${span.heightMult})` }}
+						>
+							{span.text}
+						</span>
+					</span>
+				);
+			})}
 		</div>
 	);
 }

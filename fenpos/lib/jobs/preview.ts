@@ -60,7 +60,7 @@ export interface CompiledLine {
 	 * `underline` is 0 for none and 1 or 2 for the two ESC/POS weights, not a boolean; it is
 	 * carried through unchanged from the wire span the job was built from.
 	 */
-	spans: { text: string; bold: boolean; underline: number; invert: boolean; widthMult: number }[];
+	spans: { text: string; bold: boolean; underline: number; invert: boolean; widthMult: number; heightMult: number }[];
 }
 
 /** What compiling produced: paper and its measurements, or everything wrong with it. */
@@ -294,6 +294,7 @@ export async function compilePreviewWithContext(
 						underline: span.underline,
 						invert: span.invert,
 						widthMult: span.widthMult,
+						heightMult: span.heightMult,
 					})),
 				})),
 				rasterBytes: rasterBytesOf(job.lines),

@@ -77,6 +77,12 @@ describe("compilePreview", () => {
 		expect(result.lines?.[0].spans.map((span) => span.text).join("")).toBe("Total 5.50");
 	});
 
+	it("says how tall and how wide a sized span prints, so the paper can draw it at that size", async () => {
+		const result = await compilePreview(deviceId, { data: "<size width=2 height=3>Hi</size>" });
+
+		expect(result.lines?.[0].spans[0]).toMatchObject({ text: "Hi", widthMult: 2, heightMult: 3 });
+	});
+
 	it("wraps to the device's width, not to some other number", async () => {
 		const result = await compilePreview(deviceId, { data: "A".repeat(30) });
 
