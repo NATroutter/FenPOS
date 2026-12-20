@@ -1,6 +1,6 @@
 "use client";
 
-import { type BlockRoom, placementStyle } from "@/app/(panel)/tools/paper-spacing";
+import { type BlockRoom, blockBoxStyle, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import { DitheredImage } from "@/components/panel/dithered-image";
 
 /**
@@ -27,9 +27,9 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  * from one scale is what drew symbols half again too wide before `SymbolPreview` was made to stop
  * doing it.
  *
- * The block around it is as tall as the lines the budget charged, which is a whole line more than
- * the dots cover whenever the two do not divide. That leftover is real: it is paper the receipt
- * paid for and the image does not ink.
+ * The block around it is as tall as the paper the image and its feeds really take. When nothing sets
+ * its bottom the paper is fed on to the next whole line, so the block can stand up to a line taller
+ * than the dots, and that leftover is real: it is paper the receipt feeds and the image does not ink.
  *
  * The picture is therefore drawn to both figures rather than fitted inside them. That stretches it
  * by the same 3% or so every line of text on this sheet already has, which is too little to see,
@@ -37,12 +37,11 @@ import { DitheredImage } from "@/components/panel/dithered-image";
  *
  * The room the job asked for is drawn at the same scale: the feed before as white paper above the
  * picture, the insets as paper kept clear either side of it, and the feed after as whatever of the
- * charged lines is left below it.
+ * block is left below it.
  */
 export function ImagePreview({
 	reference,
 	png,
-	heightLines,
 	inkedLines,
 	widthFraction,
 	lineHeightPx,
@@ -57,21 +56,17 @@ export function ImagePreview({
 	reference: string;
 	/** The dithered raster, as a data URI. */
 	png: string;
-	/** Printed lines this image occupies, as the compiler charged it against the line budget. */
-	heightLines: number;
 	/** Lines its dots really cover, before the budget rounded them up to a whole one. */
 	inkedLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
-	/** The preview's own line height, so the image occupies the rows it was charged. */
+	/** The preview's own line height, so the image occupies the paper it takes. */
 	lineHeightPx: number;
-	/** The feeds and insets around it. */
+	/** The paper it takes and the feeds and insets around it. */
 	room: BlockRoom;
 }) {
 	return (
-		// `lineHeight: 0` because the image is inline and would otherwise sit on a text baseline,
-		// leaving a descender's worth of paper under it that nothing prints on.
-		<div style={{ height: `${heightLines * lineHeightPx}px`, lineHeight: 0 }}>
+		<div style={blockBoxStyle(room, lineHeightPx)}>
 			{/* `display` is set rather than left alone: Tailwind's preflight makes every image a
 			    block, and a block ignores the line's alignment and sits hard against the left of the
 			    paper however the element was aligned. Inline is what lets a centred logo be centred

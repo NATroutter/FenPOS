@@ -25,6 +25,11 @@ export function markerRows(marker: string | null, feedLines: number, showFeedLin
 
 /** The room around a block, as the paper preview reads it off the compile. */
 export interface BlockRoom {
+	/**
+	 * Lines of paper the block really takes, its feeds included and not rounded up. What its box on
+	 * the sheet is sized by, since the next line prints where the last feed left the paper.
+	 */
+	paperLines: number;
 	/** Lines of paper fed above the block before it prints, which may be a fraction of one. */
 	feedBeforeLines: number;
 	/** The share of the paper's width kept clear to the block's left. */
@@ -34,7 +39,20 @@ export interface BlockRoom {
 }
 
 /**
- * Places a block's picture inside the lines it was charged, with the room the job asked for.
+ * The box a block occupies on the sheet: as tall as the paper it really takes.
+ *
+ * `lineHeight: 0` because the picture inside is inline and would otherwise sit on a text baseline,
+ * leaving a descender's worth of paper under it that nothing prints on.
+ *
+ * @param room the block's measured room, carrying the paper it takes
+ * @param lineHeightPx the preview's own line height
+ */
+export function blockBoxStyle(room: BlockRoom, lineHeightPx: number): CSSProperties {
+	return { height: `${room.paperLines * lineHeightPx}px`, lineHeight: 0 };
+}
+
+/**
+ * Places a block's picture inside the paper it takes, with the room the job asked for.
  *
  * The feed before is white paper above the picture, at the same scale the picture is drawn at. The
  * insets are margins of the paper's own width either side of it, which the line's alignment then

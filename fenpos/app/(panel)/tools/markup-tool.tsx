@@ -1874,7 +1874,6 @@ function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFe
 											<SymbolPreview
 												spec={block.spec}
 												svg={block.svg}
-												heightLines={block.heightLines}
 												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
 												lineHeightPx={PAPER_LINE_HEIGHT_PX}
@@ -1884,7 +1883,6 @@ function Paper({ result, showFeedLines }: { result: PreviewResult | null; showFe
 											<ImagePreview
 												reference={block.kind === "IMAGE" ? block.ref : "drawn"}
 												png={block.png}
-												heightLines={block.heightLines}
 												inkedLines={block.inkedLines}
 												widthFraction={block.widthFraction}
 												lineHeightPx={PAPER_LINE_HEIGHT_PX}

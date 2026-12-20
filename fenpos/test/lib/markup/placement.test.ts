@@ -4,6 +4,7 @@ import {
 	blankColumns,
 	blankRows,
 	lineSpacing,
+	paperLines,
 	placedLines,
 	placeRaster,
 	placeSymbol,
@@ -43,6 +44,11 @@ describe("placement", () => {
 	it("costs the feeds and the block together, rounded up", () => {
 		expect(placedLines(100, { feedBefore: 30, feedAfter: 20, insetLeft: 0, insetRight: 0 })).toBe(5);
 		expect(placedLines(24, { feedBefore: 3, feedAfter: 4, insetLeft: 0, insetRight: 0 })).toBe(2);
+	});
+
+	it("measures the paper a block really takes, without rounding, for the preview to draw", () => {
+		expect(paperLines(75, { feedBefore: 10, feedAfter: 0, insetLeft: 0, insetRight: 0 })).toBe(85 / 30);
+		expect(paperLines(100, { feedBefore: 30, feedAfter: 20, insetLeft: 0, insetRight: 0 })).toBe(5);
 	});
 
 	it("trims no more than the blank edge, however much is asked", () => {

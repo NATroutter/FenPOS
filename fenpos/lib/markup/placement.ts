@@ -41,6 +41,16 @@ export function placedLines(heightDots: number, placement: Placement): number {
 }
 
 /**
+ * The lines of paper a placed block really takes: its feeds and its own height, not rounded.
+ *
+ * What the preview sizes a block by, since the next line prints where the last feed left the paper.
+ * The budget still charges {@link placedLines}, a whole line for any part of one.
+ */
+export function paperLines(heightDots: number, placement: Placement): number {
+	return (placement.feedBefore + heightDots + placement.feedAfter) / LINE_PITCH_DOTS;
+}
+
+/**
  * Places a symbol the printer draws, which has no blank edge this side can see to trim.
  *
  * A negative side is no room at all. A side left alone feeds nothing after the symbol, except after

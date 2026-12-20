@@ -15,7 +15,7 @@ import { logger } from "@/lib/logger";
 import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolSvg } from "@/lib/markup/blocks";
 import { type CompileSettings, layOut, placeImage } from "@/lib/markup/compiler";
 import type { Directive, Line as ModelLine } from "@/lib/markup/model";
-import { type Placement, placedLines } from "@/lib/markup/placement";
+import { type Placement, paperLines, placedLines } from "@/lib/markup/placement";
 import { booleanSetting, integerSetting } from "@/lib/settings/settings-service";
 import type { VariableKind } from "@/lib/variables/definition";
 import { evaluateVariable, type Formatting, type PrintContext } from "@/lib/variables/evaluate";
@@ -330,7 +330,7 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
 				heightLines: measured.heightLines,
 				inkedLines: measured.heightDots / LINE_PITCH_DOTS,
 				widthFraction: measured.widthDots / paperDots,
-				...roomOf(measured.placement, paperDots),
+				...roomOf(measured.heightDots, measured.placement, paperDots),
 			});
 		} else if (directive.kind === "IMAGE") {
 			blocks.push(await drawnImage(directive, settings));
@@ -341,7 +341,7 @@ async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<Pre
 				heightLines: directive.heightLines,
 				inkedLines: directive.raster.heightDots / LINE_PITCH_DOTS,
 				widthFraction: 1,
-				...roomOf(directive.placement, paperDots),
+				...roomOf(directive.raster.heightDots, directive.placement, paperDots),
 			});
 		}
 	}
@@ -396,18 +396,20 @@ async function drawnImage(
 		// what would make it visible instead of quietly squashing them into what was charged.
 		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / paperDots,
-		...roomOf(placed.placement, paperDots),
+		...roomOf(placed.heightDots, placed.placement, paperDots),
 	};
 }
 
 /**
  * The room around a block, as shares of the paper the preview can draw.
  *
+ * @param heightDots the block's own height, between its feeds
  * @param placement the feeds and insets the compiler measured
  * @param paperDots the paper's printable width
  */
-function roomOf(placement: Placement, paperDots: number): BlockRoom {
+function roomOf(heightDots: number, placement: Placement, paperDots: number): BlockRoom {
 	return {
+		paperLines: paperLines(heightDots, placement),
 		feedBeforeLines: placement.feedBefore / LINE_PITCH_DOTS,
 		insetLeftFraction: placement.insetLeft / paperDots,
 		insetRightFraction: placement.insetRight / paperDots,

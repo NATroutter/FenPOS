@@ -96,6 +96,8 @@ function drawn(spec: SymbolSpec) {
 		inkedLines: geometry.heightDots / LINE_PITCH_DOTS,
 		widthFraction: geometry.widthDots / dotWidth(COLUMNS),
 		...UNPLACED,
+		// A barcode is fed on to the next whole line when nothing sets its bottom, and the other two are not.
+		paperLines: spec.kind === "BARCODE" ? geometry.heightLines : geometry.heightDots / LINE_PITCH_DOTS,
 	};
 }
 
@@ -121,6 +123,7 @@ async function dithered(widthPercent: number, columns: number) {
 		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / dotWidth(columns),
 		...UNPLACED,
+		paperLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS),
 	};
 }
 
@@ -252,7 +255,21 @@ describe("preview", () => {
 			insetLeftFraction: 48 / dotWidth(COLUMNS),
 			insetRightFraction: 48 / dotWidth(COLUMNS),
 			heightLines: Math.ceil((15 + geometry.heightDots + 15) / LINE_PITCH_DOTS),
+			paperLines: (15 + geometry.heightDots + 15) / LINE_PITCH_DOTS,
 		});
+	});
+
+	it("sizes an image's block to the paper it really takes when its bottom is set off a whole line", async () => {
+		const raster = await rasterFor(ASSET, printedWidthDots(100, COLUMNS));
+		const result = await preview(deviceId, `<image margin-top=10 margin-bottom=0>${ASSET}</image>`);
+
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({
+			kind: "IMAGE",
+			heightLines: Math.ceil((10 + raster.heightDots) / LINE_PITCH_DOTS),
+			paperLines: (10 + raster.heightDots) / LINE_PITCH_DOTS,
+		});
+		expect((10 + raster.heightDots) % LINE_PITCH_DOTS).not.toBe(0);
 	});
 
 	it("places a drawn line below the feed its elements ask for", async () => {
