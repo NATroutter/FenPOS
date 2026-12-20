@@ -5,3 +5,5 @@ allowBuilds:
   better-sqlite3: true
   esbuild: true
   prisma: true
+overrides:
+  vite: ^8.4.2
