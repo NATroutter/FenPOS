@@ -439,8 +439,19 @@ function breakRows(atoms: Atom[], availableWidth: number, wrap: boolean, indent:
 		broken = true;
 	};
 
+	// Room written before an element, held back until the element arrives so the two land on one row.
+	let before: GapAtom[] = [];
+
 	for (const atom of atoms) {
-		const cost = atom.kind === "fill" ? 0 : atom.width;
+		if (atom.kind === "gap") {
+			if (atom.edge === "before") {
+				before.push(atom);
+			} else {
+				placeAfter(atom);
+			}
+			continue;
+		}
+		const cost = (atom.kind === "fill" ? 0 : atom.width) + breakingWidth(before);
 
 		// A break swallows the whole run of spaces at the boundary, not just the first: the row below
 		// opens at the next word rather than however many spaces into it the author happened to type.
@@ -469,11 +480,19 @@ function breakRows(atoms: Atom[], availableWidth: number, wrap: boolean, indent:
 		// A space that opens a row — the line's own indentation, since a break's spaces never get
 		// this far — is not a break candidate: breaking there would hand the row above nothing at all
 		// and leave the word below exactly where it already is.
-		if (atom.space && current.length > 0) {
+		const opensRow = current.length === 0;
+		current.push(...before);
+		before = [];
+		if (atom.space && !opensRow) {
 			lastSpace = current.length;
 		}
 		current.push(atom);
 		width += cost;
+	}
+
+	// Room before nothing, at the very end, has no element to go with and stays on the last row.
+	for (const gap of before) {
+		placeAfter(gap);
 	}
 
 	// The row left over, unless the last atom was a break that emptied it — a line ending in a space
@@ -482,6 +501,23 @@ function breakRows(atoms: Atom[], availableWidth: number, wrap: boolean, indent:
 		rows.push(current);
 	}
 	return rows;
+
+	/**
+	 * Puts room written after an element on the row that element ended, which is never a new one.
+	 * What does not fit is dropped at the row's edge, the way CSS lets a margin run past the end of a
+	 * line rather than wrap onto one of its own. A negative gap always fits.
+	 */
+	function placeAfter(gap: GapAtom): void {
+		const row = current.length > 0 || rows.length === 0 ? current : rows[rows.length - 1];
+		const onCurrent = row === current;
+		const used = onCurrent ? width : breakingWidth(row);
+		const room = (onCurrent ? available() : rows.length === 1 ? availableWidth : availableWidth - indent) - used;
+		gap.width = Math.min(gap.width, Math.max(0, room));
+		row.push(gap);
+		if (onCurrent) {
+			width += gap.width;
+		}
+	}
 }
 
 /** What a row of atoms costs while it is being broken, with fills still weightless. */

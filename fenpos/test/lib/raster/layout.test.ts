@@ -209,6 +209,30 @@ describe("the room around a drawn element", () => {
 		expect(leftInk(moved, 24, 48)).toBe(leftInk(plain, 24, 48) + 24);
 	});
 
+	it("never opens a row with the room after an element, and drops what does not fit at the edge", () => {
+		// 30 columns and a 21-dot checkbox fill 381 of the 384 dots, so its 30 dots of room do not fit.
+		expect(drawn(`${"x".repeat(30)}<check margin-right=30>`).heightDots).toBe(24);
+	});
+
+	it("carries the room before an element onto the row the element wraps to", () => {
+		const leftInk = (raster: ReturnType<typeof drawn>) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 0; x < raster.widthDots; x++) {
+				for (let y = 24; y < raster.heightDots; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		// 31 columns leave 12 dots, room for the 6 before the checkbox but not for the checkbox itself.
+		const plain = drawn(`${"x".repeat(31)}<check>`);
+		const spaced = drawn(`${"x".repeat(31)}<check margin-left=6>`);
+
+		expect(spaced.heightDots).toBe(48);
+		expect(leftInk(spaced)).toBe(leftInk(plain) + 6);
+	});
+
 	it("adds a pad to a margin on an element with no border", () => {
 		const both = inkBounds(drawn("<bar value=100 margin-left=12 pad-left=12>"));
 
