@@ -721,9 +721,10 @@ describe("the room around a block on the wire", () => {
 		}
 	});
 
-	it("refuses a feed one ESC J cannot carry", () => {
+	it("refuses a feed longer than a margin and a pad together", () => {
 		for (const block of blocks) {
-			expect(directiveSchema.safeParse({ ...block, feedBefore: 256 }).success, block.type).toBe(false);
+			expect(directiveSchema.safeParse({ ...block, feedBefore: 480 }).success, block.type).toBe(true);
+			expect(directiveSchema.safeParse({ ...block, feedBefore: 481 }).success, block.type).toBe(false);
 			expect(directiveSchema.safeParse({ ...block, feedAfter: -1 }).success, block.type).toBe(false);
 			expect(directiveSchema.safeParse({ ...block, feedAfter: 1.5 }).success, block.type).toBe(false);
 		}

@@ -434,10 +434,10 @@ pub enum WireDirective {
 /// it got before they existed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WireSpacing {
-    /// Fed before the block, 0..255.
-    pub before: u8,
-    /// Fed after the block, 0..255. `None` leaves the renderer's own default in place.
-    pub after: Option<u8>,
+    /// Fed before the block, 0..480.
+    pub before: u16,
+    /// Fed after the block, 0..480. `None` leaves the renderer's own default in place.
+    pub after: Option<u16>,
     /// Taken off the left of the print area while the block prints, 0..4096.
     pub left: u16,
     /// Taken off the right of the print area while the block prints, 0..4096.

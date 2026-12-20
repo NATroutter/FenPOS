@@ -132,6 +132,8 @@ export const WIRE_LIMITS = {
 	maxBarcodeChars: 255,
 	/** Characters the mandatory Code 128 code-set selector occupies ahead of the payload. */
 	code128SelectorChars: 2,
+	/** Dots a job may feed on one side of a block: a margin and a pad of 240 each, added. */
+	maxFeedDots: 480,
 } as const;
 
 /**
@@ -297,14 +299,15 @@ const ASCII_MESSAGE =
 /**
  * The room a job asks for around a block, in dots, which the agent restates in `FrameCodec`.
  *
- * The feeds go out as `ESC J`, which carries one byte. The insets narrow the print area with
- * `GS L` and `GS W` while the block prints, and are bounded to the widest raster. Every field is
- * optional: an older agent reads the directive without them, and a newer agent reading none of
- * them feeds an image or a barcode on to the next whole line as before.
+ * The feeds go out as `ESC J`, split by the agent into as many as it takes, and are at most a
+ * margin and a pad added. The insets narrow the print area with `GS L` and `GS W` while the block
+ * prints, and are bounded to the widest raster. Every field is optional: an older agent reads the
+ * directive without them, and a newer agent reading none of them feeds an image or a barcode on to
+ * the next whole line as before.
  */
 const spacingFields = {
-	feedBefore: z.number().int().min(0).max(255).optional(),
-	feedAfter: z.number().int().min(0).max(255).optional(),
+	feedBefore: z.number().int().min(0).max(WIRE_LIMITS.maxFeedDots).optional(),
+	feedAfter: z.number().int().min(0).max(WIRE_LIMITS.maxFeedDots).optional(),
 	insetLeft: z.number().int().min(0).max(IMAGE_LIMITS.maxWidthDots).optional(),
 	insetRight: z.number().int().min(0).max(IMAGE_LIMITS.maxWidthDots).optional(),
 };

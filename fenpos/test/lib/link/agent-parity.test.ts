@@ -93,6 +93,7 @@ describe("the agent's bounds match this protocol", () => {
 		["MAX_BARCODE_CHARS", WIRE_LIMITS.maxBarcodeChars],
 		["MAX_CODE128_CHARS", WIRE_LIMITS.maxBarcodeChars - WIRE_LIMITS.code128SelectorChars],
 		["MAX_REPORTED_OUTSTANDING", MAX_OUTSTANDING_JOBS],
+		["MAX_FEED_DOTS", WIRE_LIMITS.maxFeedDots],
 	])("%s", (name, expected) => {
 		expect(agentBound(name)).toBe(expected);
 	});

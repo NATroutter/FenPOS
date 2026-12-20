@@ -159,8 +159,8 @@ fn to_directive(
 fn spaced(spacing: &WireSpacing) -> impl Fn(Directive) -> Directive + '_ {
     move |directive| {
         directive.with_spacing(Spacing {
-            before: u16::from(spacing.before),
-            after: spacing.after.map(u16::from),
+            before: spacing.before,
+            after: spacing.after,
             left: spacing.left,
             right: spacing.right,
         })

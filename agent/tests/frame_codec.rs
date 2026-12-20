@@ -530,22 +530,24 @@ fn reads_the_spacing_every_symbol_carries() {
     );
 }
 
-/// `ESC J` carries one byte, and a print area wider than any raster is not an inset.
+/// A feed is at most a margin and a pad added, and a print area wider than any raster is not an
+/// inset.
 #[test]
-fn refuses_spacing_outside_what_its_command_encodes() {
+fn refuses_spacing_outside_what_a_job_can_ask_for() {
     let image = |fields: &str| {
         format!(
             r#"{{"type":"IMAGE","source":{{"kind":"REF","ref":"logo","widthDots":384}},{fields}}}"#
         )
     };
     assert_eq!(
-        "field 'feedBefore' must be 0..255, got 256",
-        directive(&image(r#""feedBefore":256"#))
+        "field 'feedBefore' must be 0..480, got 481",
+        directive(&image(r#""feedBefore":481"#))
             .unwrap_err()
             .message
     );
+    assert!(directive(&image(r#""feedBefore":480"#)).is_ok());
     assert_eq!(
-        "field 'feedAfter' must be 0..255, got -1",
+        "field 'feedAfter' must be 0..480, got -1",
         directive(&image(r#""feedAfter":-1"#)).unwrap_err().message
     );
     assert_eq!(

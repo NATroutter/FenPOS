@@ -576,14 +576,20 @@ pub fn read_directive(directive: &Value) -> Result<WireDirective> {
     }
 }
 
+/// The most a job may feed on one side of a block: a margin and a pad of 240 dots each, added.
+/// More than one `ESC J` carries, so the renderer sends it as several.
+pub const MAX_FEED_DOTS: i32 = 480;
+
 /// Reads the room a job asks for around a block. Every field may be absent.
 ///
-/// The feeds are bounded to one byte because `ESC J` carries one. The insets are bounded to the
-/// widest raster, past which they could not be taking anything off a real print area.
+/// The insets are bounded to the widest raster, past which they could not be taking anything off
+/// a real print area.
 fn read_spacing(directive: &Fields) -> Result<WireSpacing> {
     Ok(WireSpacing {
-        before: optional_bounded_int(directive, "feedBefore", 0, 255)?.unwrap_or(0) as u8,
-        after: optional_bounded_int(directive, "feedAfter", 0, 255)?.map(|dots| dots as u8),
+        before: optional_bounded_int(directive, "feedBefore", 0, MAX_FEED_DOTS)?.unwrap_or(0)
+            as u16,
+        after: optional_bounded_int(directive, "feedAfter", 0, MAX_FEED_DOTS)?
+            .map(|dots| dots as u16),
         left: optional_bounded_int(directive, "insetLeft", 0, MAX_RASTER_WIDTH_DOTS as i32)?
             .unwrap_or(0) as u16,
         right: optional_bounded_int(directive, "insetRight", 0, MAX_RASTER_WIDTH_DOTS as i32)?
