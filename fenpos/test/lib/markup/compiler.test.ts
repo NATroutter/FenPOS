@@ -1230,6 +1230,44 @@ describe("the room around an element on the wire", () => {
 		expect(() => run("<box>\n<hr margin=0,52>\n</box>")).not.toThrow();
 	});
 
+	it("refuses a box whose border and pad leave none of its width for what it holds", () => {
+		// Ten columns are 120 dots, and a single border takes one of them a side.
+		const thrown = refusal(() => run("<box pad=0,59>\nA\n</box>"));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 1, column: 1, detail: "pad" } });
+		expect(thrown.message).toBe(
+			"This <box> takes 120 dots of border and pad beside its content, which leaves nothing of the 120 dots it is wide. Take pad off its sides.",
+		);
+		expect(() => run("<box pad=0,58>\nA\n</box>")).not.toThrow();
+	});
+
+	it("refuses a box whose margin and pad together leave nothing for what it holds", () => {
+		// The margin leaves the box 60 dots, and its border and pad take all of them.
+		expect(refusal(() => run("<box margin=0,30 pad=0,29>\nA\n</box>")).message).toBe(
+			"This <box> takes 60 dots of border and pad beside its content, which leaves nothing of the 60 dots it is wide. Take pad off its sides.",
+		);
+		expect(() => run("<box margin=0,30 pad=0,28>\nA\n</box>")).not.toThrow();
+	});
+
+	it("refuses a table whose pad leaves a cell nothing for what it holds", () => {
+		// Inside the 1-dot border 118 dots are left, 59 for each of the two columns.
+		const table = (pad: number) => `<table pad=0,${pad}>\n<row><cell>A</cell><cell>B</cell></row>\n</table>`;
+		const thrown = refusal(() => run(table(30)));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 1, column: 1, detail: "pad" } });
+		expect(thrown.message).toBe(
+			"This <table> takes 60 dots of pad beside each cell's content, which leaves nothing of the 59 dots its narrowest column has. Take pad off its sides.",
+		);
+		expect(() => run(table(29))).not.toThrow();
+	});
+
+	it("leaves a block whose pad is not written to the half cell it pads by, however narrow", () => {
+		const cells = "<cell>A</cell>".repeat(12);
+
+		expect(() => run(`<table>\n<row>${cells}</row>\n</table>`)).not.toThrow();
+		expect(() => run("<box width=10>\nA\n</box>")).not.toThrow();
+	});
+
 	it("trims an image on a line of its own down to its ink, and sends the dots that are left", () => {
 		const directive = first("<image margin=-30>framed</image>");
 

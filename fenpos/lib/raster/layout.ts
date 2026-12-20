@@ -7,7 +7,7 @@ import { share } from "@/lib/markup/fill";
 import { printedWidthDots, type ResolvedImages } from "@/lib/markup/images";
 import { expandList } from "@/lib/markup/lists";
 import { PLAIN, type SpanStyle } from "@/lib/markup/model";
-import { requireRoomBeside } from "@/lib/markup/placement";
+import { requireRoomBeside, requireRoomInside } from "@/lib/markup/placement";
 import { added, readSides, type Sides } from "@/lib/markup/spacing";
 import { PAD, type Side } from "@/lib/markup/tags";
 import { Canvas } from "@/lib/raster/canvas";
@@ -481,6 +481,17 @@ const BORDER_INSET: Record<BorderKind, number> = { single: 1, double: 4, thick: 
  */
 const PAD_UNIT_DOTS = 6;
 
+/**
+ * Where a block that writes a `pad` was written, for a refusal of a pad that leaves nothing inside.
+ *
+ * Null when no side of it is written. The half cell a box or a cell pads by on its own is left alone
+ * however narrow the block is, since the author asked for no room there to take off.
+ */
+function padWrittenAt(node: BlockNode): { line: number; column: number } | null {
+	const written = Object.values(readSides(node.attributes, PAD)).some((side) => side !== null);
+	return written ? { line: node.line, column: node.column } : null;
+}
+
 /** The room a `pad` asks for on each side, with the half cell on any side it leaves alone. */
 function padding(node: BlockNode): Record<Side, number> {
 	const pad = readSides(node.attributes, PAD);
@@ -504,6 +515,7 @@ class BoxNode implements LayoutNode {
 	private readonly border: BorderKind;
 	/** The dots from the border to the content on each side: the border's own, then the pad. */
 	private readonly inset: Record<Side, number>;
+	private readonly padAt: { line: number; column: number } | null;
 
 	constructor(
 		node: BlockNode,
@@ -511,6 +523,7 @@ class BoxNode implements LayoutNode {
 	) {
 		this.widthPercent = (node.attributes.width as number | undefined) ?? 100;
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
+		this.padAt = padWrittenAt(node);
 		const pad = padding(node);
 		const border = BORDER_INSET[this.border];
 		this.inset = {
@@ -536,8 +549,13 @@ class BoxNode implements LayoutNode {
 		this.flow.paint(canvas, x + this.inset.left, y + this.inset.top, innerWidth);
 	}
 
+	/** @throws MarkupError when a written pad and the border leave the content no width */
 	private innerWidth(width: number): number {
-		return Math.max(0, width - this.inset.left - this.inset.right);
+		const inside = this.inset.left + this.inset.right;
+		if (this.padAt) {
+			requireRoomInside("box", inside, width, this.padAt.line, this.padAt.column);
+		}
+		return Math.max(0, width - inside);
 	}
 }
 
@@ -620,6 +638,7 @@ class TableNode implements LayoutNode {
 	private readonly group: number | null;
 	/** The room inside every cell, between its rules and its content. */
 	private readonly pad: Record<Side, number>;
+	private readonly padAt: { line: number; column: number } | null;
 	private readonly rows: TableCell[][];
 	private readonly columnCount: number;
 	private measuredAt = -1;
@@ -630,6 +649,7 @@ class TableNode implements LayoutNode {
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
 		this.group = (node.attributes.group as number | undefined) ?? null;
 		this.pad = padding(node);
+		this.padAt = padWrittenAt(node);
 		this.rows = childBlocks(node, "row").map((row) =>
 			childBlocks(row, "cell").map((cell) => ({
 				flow: buildFlow(cell.children, context, cellAlign(cell), 0, true),
@@ -708,6 +728,15 @@ class TableNode implements LayoutNode {
 		const inset = BORDER_INSET[this.border];
 		const width = Math.floor((availableWidth * this.widthPercent) / 100);
 		const columns = this.columnWidths(Math.max(0, width - 2 * inset));
+		if (this.padAt && columns.length > 0) {
+			requireRoomInside(
+				"table",
+				this.pad.left + this.pad.right,
+				Math.min(...columns),
+				this.padAt.line,
+				this.padAt.column,
+			);
+		}
 		const rows = this.rows.map(
 			(row) =>
 				row.reduce(

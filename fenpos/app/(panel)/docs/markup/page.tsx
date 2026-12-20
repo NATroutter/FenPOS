@@ -976,7 +976,10 @@ export default async function MarkupDocsPage() {
 									by the printer itself, which sets its print area in from each side while the block prints and back
 									again after. Room beside a block or an image that leaves it none of the paper, or none of the block it
 									sits in, is refused with <ErrorRef code="invalid_attribute" />, as a symbol too wide for what its room
-									leaves is refused with <ErrorRef code="symbol_too_wide" />.
+									leaves is refused with <ErrorRef code="symbol_too_wide" />. The same goes for a written{" "}
+									<Mono>pad</Mono> inside: a box whose border and pad take all of its width, or a table whose pad takes
+									all of its narrowest column, is refused with <ErrorRef code="invalid_attribute" />. The half cell a
+									box or a cell pads by when no <Mono>pad</Mono> is written is never refused.
 								</P>
 
 								<P>

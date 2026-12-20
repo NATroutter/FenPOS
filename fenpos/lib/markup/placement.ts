@@ -74,6 +74,34 @@ export function requireRoomBeside(
 }
 
 /**
+ * Refuses a pad inside a box or a table's cells that leaves none of the width for what it holds.
+ *
+ * @param tag `box`, whose border and pad are measured against its own width, or `table`, whose pad
+ * is measured against its narrowest column
+ * @param inside the dots its left and right border and pad take together, or a cell's pad
+ * @param offered the dots the box is wide, or the narrowest column has
+ * @param line the line its tag was written on
+ * @param column the column its tag was written at
+ * @throws MarkupError when the pad takes all of it
+ */
+export function requireRoomInside(
+	tag: "box" | "table",
+	inside: number,
+	offered: number,
+	line: number,
+	column: number,
+): void {
+	if (inside === 0 || inside < offered) {
+		return;
+	}
+	const message =
+		tag === "box"
+			? `This <box> takes ${inside} dots of border and pad beside its content, which leaves nothing of the ${offered} dots it is wide.`
+			: `This <table> takes ${inside} dots of pad beside each cell's content, which leaves nothing of the ${offered} dots its narrowest column has.`;
+	throw new MarkupError(MARKUP_ERRORS.invalidAttribute, line, column, "pad", `${message} Take pad off its sides.`);
+}
+
+/**
  * The lines of paper a placed block really takes: its feeds and its own height, not rounded.
  *
  * What the preview sizes a block by, since the next line prints where the last feed left the paper.
