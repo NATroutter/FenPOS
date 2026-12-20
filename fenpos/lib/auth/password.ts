@@ -108,8 +108,18 @@ export function passwordSchema(policy: PasswordPolicy) {
 		.pipe(
 			z
 				.string()
-				.min(policy.minimumLength, `Password must be at least ${minimumLengthPhrase(policy.minimumLength)}.`)
-				.max(MAXIMUM_PASSWORD_LENGTH, `Password must be at most ${MAXIMUM_PASSWORD_LENGTH} characters.`)
+				// Length in UTF-16 units, as `value.length` counts it, rather than zod's `.min` and `.max`,
+				// which count code points. Better Auth checks the same limits by `.length` at sign-in and
+				// on a password change, and the two counts must agree or a password one side accepts is
+				// refused by the other.
+				.refine(
+					(value) => value.length >= policy.minimumLength,
+					`Password must be at least ${minimumLengthPhrase(policy.minimumLength)}.`,
+				)
+				.refine(
+					(value) => value.length <= MAXIMUM_PASSWORD_LENGTH,
+					`Password must be at most ${MAXIMUM_PASSWORD_LENGTH} characters.`,
+				)
 				.refine(
 					(value) => !CONTROL_CHARACTERS.test(value),
 					"Password must not contain tabs, newlines or control characters.",

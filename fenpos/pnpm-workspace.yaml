@@ -6,4 +6,5 @@ allowBuilds:
   esbuild: true
   prisma: true
 overrides:
-  vite: ^8.4.2
+  effect: ^3.22.1
+  vite: ^8.4.4

@@ -6,13 +6,10 @@ import { prisma } from "@/lib/db";
  * Proves the library and the `Account` table actually agree, end to end.
  *
  * Task 3 migrated the five Better Auth models from a `@better-auth/cli@1.4.21` schema dump — a
- * minor version behind the installed `better-auth`/`@better-auth/core` 1.7.1 — and the CLI's
- * `account` table had no `issuer` column. Every write and read of a credential account keys off
- * `issuer` (`@better-auth/core/dist/db/get-tables.mjs`, `internalAdapter.linkAccount` and
- * `findAccountByKey`, and `sign-in/email`'s own lookup), so the missing column did not surface as
- * a type error anywhere — Prisma's generated client just doesn't know the field exists — it
- * surfaced only at runtime, as a validation error from `linkAccount` and a silent "no such
- * account" from sign-in. A unit test that stubs Prisma cannot catch that class of bug, because the
+ * minor version behind the installed `better-auth` — and a column the library expects but the
+ * schema lacks does not surface as a type error anywhere — Prisma's generated client just doesn't
+ * know the field exists — it surfaces only at runtime, as a validation error from `linkAccount`
+ * and a silent "no such account" from sign-in. A unit test that stubs Prisma cannot catch that class of bug, because the
  * bug is that the schema and the library disagree about what the database looks like; only a real
  * migrated database driven through the real `auth` instance can.
  *

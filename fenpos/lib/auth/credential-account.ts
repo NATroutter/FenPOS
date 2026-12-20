@@ -1,5 +1,4 @@
 import "server-only";
-import { createLocalAccountIssuer } from "better-auth";
 
 /**
  * What an email-and-password credential looks like in the `account` table.
@@ -9,15 +8,13 @@ import { createLocalAccountIssuer } from "better-auth";
  * `findAccountByKey` looks for, because a row that disagrees does not fail loudly: it simply never
  * matches, and the account silently cannot sign in.
  *
- * `createLocalAccountIssuer` is Better Auth's own function for deriving the issuer, imported rather
- * than duplicated so this module cannot drift from whatever the library decides an issuer is.
- * `account-schema.test.ts` pins the result of that call end to end, by creating an account through
- * the library and signing in with it, so a library upgrade that changes the value fails a test here
+ * Better Auth finds a credential by its `providerId` and `accountId`. `setup.test.ts` pins both
+ * against a row the library writes itself, so a library upgrade that changes either fails a test
  * instead of failing at somebody's sign-in.
  */
 
-/** Better Auth's identifier for an email-and-password credential. */
-export const CREDENTIAL_ISSUER = createLocalAccountIssuer("credential");
+/** Better Auth's identifier for an email-and-password credential. It looks these rows up by this exact value, so it is not ours to choose. */
+export const CREDENTIAL_PROVIDER_ID = "credential";
 
 /**
  * The columns a credential account row carries.
@@ -32,10 +29,7 @@ export function credentialAccountRow(userId: string, passwordHash: string, now: 
 	return {
 		id: crypto.randomUUID(),
 		userId,
-		issuer: CREDENTIAL_ISSUER,
-		// Better Auth's identifier for an email-and-password credential. It looks these rows up by
-		// this exact value, so it is not ours to choose.
-		providerId: "credential",
+		providerId: CREDENTIAL_PROVIDER_ID,
 		accountId: userId,
 		password: passwordHash,
 		createdAt: now,

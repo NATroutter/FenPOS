@@ -1,6 +1,6 @@
 import "server-only";
 import { assertNotLastSuperuser, assertNotSelf } from "@/lib/auth/account-guards";
-import { CREDENTIAL_ISSUER } from "@/lib/auth/credential-account";
+import { CREDENTIAL_PROVIDER_ID } from "@/lib/auth/credential-account";
 import type { Granter } from "@/lib/auth/grant-guard";
 import { hashPassword, passwordSchema } from "@/lib/auth/password";
 import { recordPasswordChange } from "@/lib/auth/password-history";
@@ -82,7 +82,7 @@ export async function setAccountPassword(userId: string, password: string): Prom
 
 	await prisma.$transaction(async (tx) => {
 		const { count } = await tx.account.updateMany({
-			where: { userId, issuer: CREDENTIAL_ISSUER },
+			where: { userId, providerId: CREDENTIAL_PROVIDER_ID },
 			data: { password: passwordHash, updatedAt: new Date() },
 		});
 		if (count === 0) {

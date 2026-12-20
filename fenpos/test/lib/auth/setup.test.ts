@@ -155,18 +155,17 @@ describe("completeSetup", () => {
 	});
 
 	/**
-	 * Pins `completeSetup`'s hardcoded-by-import `issuer` against the library's own value.
+	 * Pins `completeSetup`'s credential key against the library's own.
 	 *
 	 * `completeSetup` writes the account row directly rather than through Better Auth, because the
-	 * user and the key deletion must commit together (see setup.ts). That means the `issuer`
-	 * column, which `Account` requires and which Better Auth keys credential lookups on, is set by
-	 * this module rather than by the library — so this test creates a *second* user the way
-	 * `account-schema.test.ts` does, through `auth.api.createUser`, and asserts that Better Auth's
-	 * own write lands on the exact same `issuer` value `completeSetup` used. If a future Better
-	 * Auth upgrade changes what `createLocalAccountIssuer("credential")` produces, this is what
+	 * user and the key deletion must commit together (see setup.ts). That means `providerId` and
+	 * `accountId`, which Better Auth keys credential lookups on, are set by this module rather than
+	 * by the library — so this test creates a *second* user the way `account-schema.test.ts` does,
+	 * through `auth.api.createUser`, and asserts that Better Auth's own write keys its row the same
+	 * way `completeSetup` did. If a future Better Auth upgrade changes that key, this is what
 	 * fails — not a silent mismatch discovered at sign-in.
 	 */
-	it("writes the same issuer Better Auth itself writes for a credential account", async () => {
+	it("keys a credential account the way Better Auth itself does", async () => {
 		const key = (await rotateSetupKey()) as string;
 		const { userId } = await completeSetup({ ...details, setupKey: key });
 		const sealedAccount = await prisma.account.findFirstOrThrow({ where: { userId } });
@@ -175,11 +174,13 @@ describe("completeSetup", () => {
 		// runs when a session or a request is present, so this bare server-side call is treated as
 		// trusted and skips it — see `account-schema.test.ts` for the same reasoning.
 		const created = await auth.api.createUser({
-			body: { email: "library-issuer@example.com", password: details.password, name: "Library Issuer" },
+			body: { email: "library-credential@example.com", password: details.password, name: "Library Credential" },
 		});
 		const libraryAccount = await prisma.account.findFirstOrThrow({ where: { userId: created.user.id } });
 
-		expect(sealedAccount.issuer).toBe(libraryAccount.issuer);
+		expect(sealedAccount.providerId).toBe(libraryAccount.providerId);
+		expect(sealedAccount.accountId).toBe(userId);
+		expect(libraryAccount.accountId).toBe(created.user.id);
 	});
 });
 

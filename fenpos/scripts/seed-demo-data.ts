@@ -1,6 +1,5 @@
 import "dotenv/config";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-import { createLocalAccountIssuer } from "better-auth";
 import { PrismaClient } from "../generated/prisma/client";
 import { PrismaClient as LogsPrismaClient } from "../generated/prisma-logs/client";
 import { PrismaClient as MetricsPrismaClient } from "../generated/prisma-metrics/client";
@@ -242,7 +241,7 @@ function buildApiHourlyRow(
  * "server-only"`, which throws outside Next's bundler. lib/auth/recover.ts recomputes the same
  * value for the identical reason, and this does what it does.
  */
-const CREDENTIAL_ISSUER = createLocalAccountIssuer("credential");
+const CREDENTIAL_PROVIDER_ID = "credential";
 
 async function main(): Promise<void> {
 	const argv = process.argv.slice(2);
@@ -898,8 +897,7 @@ async function main(): Promise<void> {
 			data: {
 				id: crypto.randomUUID(),
 				userId: admin.id,
-				issuer: CREDENTIAL_ISSUER,
-				providerId: "credential",
+				providerId: CREDENTIAL_PROVIDER_ID,
 				accountId: admin.id,
 				password: await hashPassword("DemoAdmin!23456"),
 				createdAt: nowDate,
@@ -931,8 +929,7 @@ async function main(): Promise<void> {
 			data: {
 				id: crypto.randomUUID(),
 				userId: viewer.id,
-				issuer: CREDENTIAL_ISSUER,
-				providerId: "credential",
+				providerId: CREDENTIAL_PROVIDER_ID,
 				accountId: viewer.id,
 				password: await hashPassword("DemoViewer!23456"),
 				createdAt: nowDate,

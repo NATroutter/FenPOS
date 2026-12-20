@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { recordAudit, userActor } from "@/lib/audit/audit-log";
 import { AUTH_AUDIT_ACTIONS } from "@/lib/audit/auth-events";
 import { requestProvenance } from "@/lib/audit/provenance";
-import { CREDENTIAL_ISSUER } from "@/lib/auth/credential-account";
+import { CREDENTIAL_PROVIDER_ID } from "@/lib/auth/credential-account";
 import { hashPassword, passwordSchema } from "@/lib/auth/password";
 import { assertNotReused, recordPasswordChange } from "@/lib/auth/password-history";
 import { currentUser } from "@/lib/auth/require-session";
@@ -97,12 +97,12 @@ export async function setPassword(_previous: SetPasswordState, formData: FormDat
 	// session the account holds, and the caller's own current session is one of them — the
 	// `redirect("/dashboard")` below would then bounce straight back to `/login`. So this writes the
 	// credential row directly instead, matching `setAccountPassword`'s own write: the row is found
-	// by `{ userId, issuer: CREDENTIAL_ISSUER }` rather than a key Prisma can address, so
+	// by `{ userId, providerId: CREDENTIAL_PROVIDER_ID }` rather than a key Prisma can address, so
 	// `updateMany` rather than `update`, and its count is checked so an account with no credential
 	// is reported rather than silently left with the password it had.
 	const passwordHash = await hashPassword(parsed.data);
 	const { count } = await prisma.account.updateMany({
-		where: { userId: user.id, issuer: CREDENTIAL_ISSUER },
+		where: { userId: user.id, providerId: CREDENTIAL_PROVIDER_ID },
 		data: { password: passwordHash, updatedAt: new Date() },
 	});
 	if (count === 0) {

@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { createLocalAccountIssuer } from "better-auth";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { PrismaClient as AuditPrismaClient } from "@/generated/prisma-audit/client";
 import { appendAuditEvent } from "@/lib/audit/append";
@@ -70,13 +69,10 @@ const CLI_RECOVERY_ACTOR: AuditActor = { kind: "CLI" };
 /**
  * Better Auth's identifier for an email-and-password credential.
  *
- * Recomputed here rather than imported from `lib/auth/credential-account.ts`, which also opens with
- * `import "server-only"` — the same problem `CLI_ACTOR` has, above. This does not restate the
- * library's answer as a literal, which would be a second opinion liable to drift from the first; it
- * asks `createLocalAccountIssuer` the identical question (`"credential"`) that module asks, so the
- * two calls cannot disagree about what they get back.
+ * Restated here rather than imported from `lib/auth/credential-account.ts`, which also opens with
+ * `import "server-only"` — the same problem `CLI_ACTOR` has, above.
  */
-const CREDENTIAL_ISSUER = createLocalAccountIssuer("credential");
+const CREDENTIAL_PROVIDER_ID = "credential";
 
 /** An account, with the facts an operator needs to choose the right one to recover. */
 export interface RecoverableAccount {
@@ -337,7 +333,7 @@ function mintPassword(): string {
  * Re-expresses `account-security.ts`'s `setAccountPassword` and `requirePasswordChange` together,
  * against a passed-in client rather than the bound singleton, and against the CLI's own audit rows
  * rather than `logger.info`. Kept identical in the parts that matter: the credential row is found by
- * `{ userId, issuer: CREDENTIAL_ISSUER }` and its count checked, exactly as `setAccountPassword`
+ * `{ userId, providerId: CREDENTIAL_PROVIDER_ID }` and its count checked, exactly as `setAccountPassword`
  * does, so an account with no credential is reported rather than silently left with the password it
  * had; sessions are deleted in the same transaction as the password write, exactly as
  * `setAccountPassword` does, so a printed password cannot be typed in behind a session that is still
@@ -373,7 +369,7 @@ export async function resetPassword(prisma: PrismaClient, auditDb: AuditPrismaCl
 
 			await prisma.$transaction(async (tx) => {
 				const { count } = await tx.account.updateMany({
-					where: { userId, issuer: CREDENTIAL_ISSUER },
+					where: { userId, providerId: CREDENTIAL_PROVIDER_ID },
 					data: { password: passwordHash, updatedAt: new Date() },
 				});
 				if (count === 0) {
@@ -442,7 +438,7 @@ export async function unlockAccount(prisma: PrismaClient, auditDb: AuditPrismaCl
  * The one setting {@link clearAllowlist} writes.
  *
  * A literal, not `SettingKey`: that type is declared in `settings-service.ts`, which opens with
- * `import "server-only"` — the same problem `CLI_ACTOR` and `CREDENTIAL_ISSUER` have, above, this
+ * `import "server-only"` — the same problem `CLI_ACTOR` and `CREDENTIAL_PROVIDER_ID` have, above, this
  * time for a type rather than a value.
  */
 const IP_ALLOWLIST_SETTING_KEY = "auth.ipAllowlist";
