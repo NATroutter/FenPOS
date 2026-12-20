@@ -9,6 +9,8 @@ import type { Node } from "@/lib/markup/document";
 import { MARKUP_ERRORS, MarkupError } from "@/lib/markup/errors";
 import { expandList } from "@/lib/markup/lists";
 import { type Directive, type Line, PLAIN, type SpanStyle } from "@/lib/markup/model";
+import { placedLines, placeSymbol } from "@/lib/markup/placement";
+import type { Sides } from "@/lib/markup/spacing";
 
 /**
  * Turns a document's tree into the printed lines the compiler and the renderer already understand.
@@ -207,13 +209,18 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 				line.directives.push({ kind: "RULE", character: node.character, sourceColumn: node.column });
 				break;
 			case "symbol":
-				line.directives.push(measured(node.spec, node.line, node.column));
+				line.directives.push(measured(node.spec, node.line, node.column, node.spacing));
 				break;
 			case "image":
 				// Null means the tag carried no width, which is the whole printable width. The tree keeps
 				// the two apart so a later stage can tell a caller who asked for 100 from one who asked
 				// for nothing; a native line has no such stage, so the default is filled in here.
-				line.directives.push({ kind: "IMAGE", ref: node.ref, widthPercent: node.widthPercent ?? 100 });
+				line.directives.push({
+					kind: "IMAGE",
+					ref: node.ref,
+					widthPercent: node.widthPercent ?? 100,
+					...(node.spacing ? { spacing: node.spacing } : {}),
+				});
 				break;
 			case "block":
 				throw new Error("a block cannot be flattened to a native line");
@@ -241,12 +248,22 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
  * @param spec the validated symbol
  * @param line the line its opening tag was written on
  * @param column the column its opening tag was written at
+ * @param spacing the room the tag asked for around the symbol
  * @returns the directive to append to the line
  * @throws MarkupError if the encoder refuses this content
  */
-function measured(spec: SymbolSpec, line: number, column: number): Directive {
+function measured(spec: SymbolSpec, line: number, column: number, spacing?: Sides): Directive {
 	const geometry = encode(spec, line, column);
-	const size = { heightLines: geometry.heightLines, widthDots: geometry.widthDots, sourceColumn: column };
+	// A barcode is fed on to the next whole line when nothing sets its bottom, as the agent does when
+	// told nothing. A QR code and a PDF417 are not, so their default feed after is none.
+	const placement = placeSymbol(geometry.heightDots, spacing, spec.kind === "BARCODE");
+	const size = {
+		heightLines: placedLines(geometry.heightDots, placement),
+		heightDots: geometry.heightDots,
+		widthDots: geometry.widthDots,
+		sourceColumn: column,
+		placement,
+	};
 	switch (spec.kind) {
 		case "QR":
 			return { kind: "QR", content: spec.content, size: spec.size, ...size };

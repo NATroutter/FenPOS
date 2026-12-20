@@ -22,8 +22,8 @@
 use super::attributes::{self, Attributes};
 use super::error::{self, MarkupError};
 use super::images::ImageResolver;
-use super::model::{Directive, Fill, Line, ModelError, Span, SpanStyle};
-use super::tag::{Kind, Tag};
+use super::model::{Directive, Fill, Line, ModelError, Spacing, Span, SpanStyle};
+use super::tag::{self, Kind, MARGIN, PAD, Tag};
 use super::tokenizer::{MarkupToken, tokenize};
 use crate::enums::{Align, BarcodeSystem, CutMode, Font};
 
@@ -131,6 +131,8 @@ struct OpenBlock {
     /// width percentage. Unused for a barcode, which carries a `system` instead.
     value: i32,
     system: Option<BarcodeSystem>,
+    /// The room the tag asked for around the block.
+    spacing: Spacing,
     content: String,
     line: usize,
 }
@@ -580,6 +582,14 @@ impl<'a> Parser<'a> {
                     "<text> size applies to a stored font, not to the printer's own",
                 ));
             }
+            if let Some(name) = Tag::Text.spacing_written(attributes) {
+                return Err(self.fail(
+                    error::INVALID_ATTRIBUTE,
+                    attributes.column(name),
+                    name,
+                    format!("<text> {name} applies to a stored font, not to the printer's own"),
+                ));
+            }
             return Ok(self.style.with_font(built_in));
         }
 
@@ -805,6 +815,7 @@ impl<'a> Parser<'a> {
             column,
             value,
             system,
+            spacing: spacing_of(tag, attributes),
             content: String::new(),
             line: self.line,
         });
@@ -882,7 +893,8 @@ impl<'a> Parser<'a> {
             column,
             error::INVALID_BLOCK_SCOPE,
         );
-        self.directives.push(directive);
+        self.directives
+            .push(directive.with_spacing(finished.spacing));
         Ok(())
     }
 
@@ -1006,6 +1018,16 @@ impl<'a> Parser<'a> {
                 self.directives.push(directive);
             }
             Tag::Hr => {
+                // A rule the printer prints as a row of characters has no picture to put room
+                // around. The server can draw one inside a block, and this console has no blocks.
+                if let Some(name) = Tag::Hr.spacing_written(attributes) {
+                    return Err(self.fail(
+                        error::INVALID_ATTRIBUTE,
+                        attributes.column(name),
+                        name,
+                        format!("<hr> {name} applies to a rule drawn inside a block, not to one the printer prints on its own line"),
+                    ));
+                }
                 self.claim_line("hr", self.line, column, error::INVALID_RULE_SCOPE);
                 // The reader has already refused anything but one character, the same as for
                 // `<fill>`.
@@ -1128,4 +1150,58 @@ fn strip_padding(text: &str) -> &str {
         let kept = matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}');
         separator || (c.is_whitespace() && !kept)
     })
+}
+
+/// The room a block's tag asks for, as the renderer feeds and insets it.
+///
+/// A side is its margin and its pad added, since none of these blocks has a border to pad inside of.
+/// A negative side is no room: the printer draws a symbol itself, and an image here is a raster
+/// synced whole, so neither has a blank edge this side could trim. A side nothing set keeps the
+/// renderer's default.
+///
+/// An image's left and right are left out. This agent holds an image only at a share of the whole
+/// paper it was synced for, so it cannot print one at a share of a narrower area, and narrowing the
+/// area around a raster sized for the paper would cut it off.
+fn spacing_of(tag: Tag, attributes: &Attributes) -> Spacing {
+    let margin = sides(attributes, MARGIN);
+    let pad = sides(attributes, PAD);
+    let side = |index: usize| match (margin[index], pad[index]) {
+        (None, None) => None,
+        (m, p) => Some(m.unwrap_or(0) + p.unwrap_or(0)),
+    };
+    let room = |value: Option<i32>| value.map_or(0, |dots| dots.max(0) as u16);
+    let (left, right) = if tag == Tag::Image {
+        (0, 0)
+    } else {
+        (room(side(3)), room(side(1)))
+    };
+    Spacing {
+        before: room(side(0)),
+        after: side(2).map(|dots| dots.max(0) as u16),
+        left,
+        right,
+    }
+}
+
+/// The sides one of `margin` and `pad` sets: the shorthand first, then each side written on its
+/// own over it, whatever order the two were written in.
+fn sides(attributes: &Attributes, spacing: tag::Spacing) -> [Option<i32>; 4] {
+    let all: Option<Vec<i32>> = attributes.string(spacing.name).map(|value| {
+        value
+            .split(',')
+            .map(|dots| {
+                dots.parse()
+                    .expect("the reader kept all four sides as numbers")
+            })
+            .collect()
+    });
+    let mut found = [None; 4];
+    for (index, name) in spacing.sides.iter().enumerate() {
+        found[index] = if attributes.has(name) {
+            Some(attributes.integer(name, 0))
+        } else {
+            all.as_ref().map(|values| values[index])
+        };
+    }
+    found
 }

@@ -10,6 +10,53 @@
 use super::attributes::{AttributeSpec, AttributeTable};
 use crate::enums::{Align, BarcodeSystem};
 
+/// Room outside an element's ink, in dots: 30 is one printed line and 12 is one column. A negative
+/// value takes blank space away instead, and never more than the element has.
+pub const MARGIN: Spacing = Spacing {
+    name: "margin",
+    sides: ["margin-top", "margin-right", "margin-bottom", "margin-left"],
+    min: -240,
+    max: 240,
+};
+
+/// Room inside an element's border, in dots. An element with no border of its own has no inside to
+/// pad, so there it is room outside the ink, added to the margin.
+pub const PAD: Spacing = Spacing {
+    name: "pad",
+    sides: ["pad-top", "pad-right", "pad-bottom", "pad-left"],
+    min: 0,
+    max: 240,
+};
+
+/// One of the two ways of setting the room around an element: its shorthand, the names that set one
+/// side each, in the order the shorthand lists them, and the bounds every one of them takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spacing {
+    pub name: &'static str,
+    pub sides: [&'static str; 4],
+    pub min: i32,
+    pub max: i32,
+}
+
+/// The shorthand and the four sides of both `margin` and `pad`, in declaration order.
+fn spacing_attributes() -> AttributeTable {
+    let mut table = Vec::with_capacity(10);
+    for spacing in [MARGIN, PAD] {
+        table.push((spacing.name, AttributeSpec::sides(spacing.min, spacing.max)));
+        for side in spacing.sides {
+            table.push((side, AttributeSpec::integer(spacing.min, spacing.max)));
+        }
+    }
+    table
+}
+
+/// Whether an attribute is one of `margin`, `pad` or a side of either.
+pub fn is_spacing(name: &str) -> bool {
+    [MARGIN, PAD]
+        .iter()
+        .any(|spacing| spacing.name == name || spacing.sides.contains(&name))
+}
+
 /// Whether a tag wraps content or stands alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -98,25 +145,29 @@ impl Tag {
                 ("width", AttributeSpec::integer(1, 8)),
                 ("height", AttributeSpec::integer(1, 8)),
             ],
-            Tag::Text => vec![
+            Tag::Text => with_spacing(vec![
                 ("font", AttributeSpec::text(64).mark_required()),
                 ("size", AttributeSpec::integer(8, 4096)),
-            ],
+            ]),
             Tag::Align => {
                 let names: Vec<&'static str> = Align::ALL.iter().map(|a| a.wire()).collect();
                 vec![("to", AttributeSpec::one_of(&names).mark_required())]
             }
-            Tag::Fill | Tag::Hr => vec![("char", AttributeSpec::character())],
+            Tag::Fill => vec![("char", AttributeSpec::character())],
+            Tag::Hr => with_spacing(vec![("char", AttributeSpec::character())]),
             Tag::Cut => vec![("mode", AttributeSpec::one_of(&["full", "partial"]))],
             Tag::Feed => vec![("lines", AttributeSpec::integer(1, 255).mark_required())],
-            Tag::Qr => vec![("size", AttributeSpec::integer(1, 16))],
+            Tag::Qr => with_spacing(vec![("size", AttributeSpec::integer(1, 16))]),
             Tag::Barcode => {
                 let names: Vec<&'static str> =
                     BarcodeSystem::ALL.iter().map(|b| b.wire()).collect();
-                vec![("type", AttributeSpec::one_of(&names).mark_required())]
+                with_spacing(vec![(
+                    "type",
+                    AttributeSpec::one_of(&names).mark_required(),
+                )])
             }
-            Tag::Pdf417 => vec![("level", AttributeSpec::integer(0, 8))],
-            Tag::Image => vec![("width", AttributeSpec::integer(1, 100))],
+            Tag::Pdf417 => with_spacing(vec![("level", AttributeSpec::integer(0, 8))]),
+            Tag::Image => with_spacing(vec![("width", AttributeSpec::integer(1, 100))]),
         }
     }
 
@@ -129,6 +180,18 @@ impl Tag {
         matches!(self, Tag::Qr | Tag::Barcode | Tag::Pdf417 | Tag::Image)
     }
 
+    /// The `margin` or `pad` attribute a refusal of them all names: the first of them written, in
+    /// the order this tag's table declares them, as the server names it.
+    pub fn spacing_written(
+        self,
+        written: &crate::markup::attributes::Attributes,
+    ) -> Option<&'static str> {
+        self.attributes()
+            .into_iter()
+            .map(|(name, _)| name)
+            .find(|name| is_spacing(name) && written.has(name))
+    }
+
     /// Resolves a tag by the name written in markup, ignoring case.
     pub fn by_name(name: &str) -> Option<Tag> {
         if name.is_empty() {
@@ -139,4 +202,10 @@ impl Tag {
             .copied()
             .find(|tag| tag.tag_name().eq_ignore_ascii_case(name))
     }
+}
+
+/// A tag's own attributes followed by `margin`, `pad` and their sides.
+fn with_spacing(mut table: AttributeTable) -> AttributeTable {
+    table.extend(spacing_attributes());
+    table
 }

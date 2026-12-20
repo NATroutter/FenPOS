@@ -7,6 +7,8 @@ import { share } from "@/lib/markup/fill";
 import { printedWidthDots, type ResolvedImages } from "@/lib/markup/images";
 import { expandList } from "@/lib/markup/lists";
 import { PLAIN, type SpanStyle } from "@/lib/markup/model";
+import { added, readSides, type Sides } from "@/lib/markup/spacing";
+import { PAD, type Side } from "@/lib/markup/tags";
 import { Canvas } from "@/lib/raster/canvas";
 import { chartHeight, paintChart } from "@/lib/raster/charts";
 import { type InlineItem, layoutText, paintRows, type TextContext, type TextRow, textHeight } from "@/lib/raster/text";
@@ -88,9 +90,18 @@ interface FlowChild {
  * @param align the justification the flow opens under, for a region that sets one for its content
  * @param indent dots every row but the first of an inline sequence begins at, which a `<list>` entry
  *        passed in from the line above this flow carries; a list written inside the flow sets its own
+ * @param nested whether the flow is inside a block. The room above and below what a line holds at
+ *        the top is fed by the printer rather than drawn (see `linePlacement`), so only a flow
+ *        inside a block draws it.
  * @returns the node that draws them
  */
-export function buildFlow(nodes: Node[], context: LayoutContext, align: Align = "LEFT", indent = 0): LayoutNode {
+export function buildFlow(
+	nodes: Node[],
+	context: LayoutContext,
+	align: Align = "LEFT",
+	indent = 0,
+	nested = false,
+): LayoutNode {
 	const children: FlowChild[] = [];
 	let items: InlineItem[] = [];
 	// Whether the node just visited was itself a break, tracked across the whole walk rather than per
@@ -104,6 +115,20 @@ export function buildFlow(nodes: Node[], context: LayoutContext, align: Align = 
 		if (items.length > 0) {
 			children.push({ node: inlineSequence(items, align, wrap, context, hanging), align: "LEFT" });
 			items = [];
+		}
+	};
+
+	// Room beside an inline element, as a gap either side of it. Room above and below it goes on the
+	// row it lands on, and only inside a block: at the top of a line the printer feeds it.
+	const gap = (spacing: Sides | undefined, edge: "before" | "after"): void => {
+		if (!spacing) {
+			return;
+		}
+		const dots = (edge === "before" ? spacing.left : spacing.right) ?? 0;
+		const above = nested ? added(spacing.top) : 0;
+		const below = nested ? added(spacing.bottom) : 0;
+		if (dots !== 0 || above > 0 || below > 0) {
+			items.push({ kind: "gap", dots, edge, above, below });
 		}
 	};
 
@@ -126,16 +151,22 @@ export function buildFlow(nodes: Node[], context: LayoutContext, align: Align = 
 					break;
 				case "image":
 					previousWasBreak = false;
+					gap(node.spacing, "before");
 					items.push({ kind: "image", raster: rasterFor(node, context) });
+					gap(node.spacing, "after");
 					break;
 				// Inline, unlike every other drawn thing: it takes its size from the style around it and
 				// sits in the row of glyphs, so the words it labels stay beside it rather than below.
 				case "check":
 					previousWasBreak = false;
+					gap(node.spacing, "before");
 					items.push({ kind: "check", checked: node.checked, style });
+					gap(node.spacing, "after");
 					break;
 				case "scope":
+					gap(node.spacing, "before");
 					visit(node.children, { ...style, ...node.patch }, align, wrap);
+					gap(node.spacing, "after");
 					break;
 				case "align":
 					// The innermost wrapper wins, which is the same rule a native line follows: the tree
@@ -152,12 +183,12 @@ export function buildFlow(nodes: Node[], context: LayoutContext, align: Align = 
 				case "rule":
 					previousWasBreak = false;
 					closeSequence(align, wrap);
-					children.push({ node: ruleNode(), align: "LEFT" });
+					children.push(spaced({ node: ruleNode(), align: "LEFT" }, node.spacing, nested));
 					break;
 				case "block":
 					previousWasBreak = false;
 					closeSequence(align, wrap);
-					children.push({ node: blockNode(node, context), align });
+					children.push(spaced({ node: blockNode(node, context), align }, node.spacing, nested));
 					break;
 				// A list reaches here only inside a region — a box or a cell — because every list at the
 				// document's own level was expanded before the line was handed over. Expanded here too,
@@ -299,6 +330,48 @@ function inlineSequence(
 	};
 }
 
+/**
+ * A block with room around it, the way CSS puts a margin around a block.
+ *
+ * The room on the left and right narrows the width the block is laid out in, and the align in force
+ * then places it inside that narrower width. The room above and below is drawn only inside a block:
+ * at the top of a line the printer feeds it. A negative side has nothing to give back here, because
+ * a block is laid out to the width it is offered and has no blank edge of its own outside it.
+ *
+ * @param child the block, and the align it was placed under
+ * @param spacing the room around it, or undefined for none
+ * @param nested whether the block sits inside another
+ */
+function spaced(child: FlowChild, spacing: Sides | undefined, nested: boolean): FlowChild {
+	if (!spacing) {
+		return child;
+	}
+	const left = added(spacing.left);
+	const right = added(spacing.right);
+	const top = nested ? added(spacing.top) : 0;
+	const bottom = nested ? added(spacing.bottom) : 0;
+	const inner = (availableWidth: number): number => Math.max(0, availableWidth - left - right);
+	return {
+		align: "LEFT",
+		node: {
+			measure(availableWidth) {
+				return { width: availableWidth, height: child.node.measure(inner(availableWidth)).height + top + bottom };
+			},
+			paint(canvas, x, y, availableWidth) {
+				const width = inner(availableWidth);
+				const size = child.node.measure(width);
+				const offset =
+					child.align === "CENTER"
+						? Math.floor((width - size.width) / 2)
+						: child.align === "RIGHT"
+							? width - size.width
+							: 0;
+				child.node.paint(canvas, x + left + offset, y + top, width);
+			},
+		},
+	};
+}
+
 /** A source line with nothing typed on it: draws nothing, but still holds one row of paper. */
 function blankRowNode(height: number): LayoutNode {
 	return {
@@ -332,7 +405,7 @@ function ruleNode(): LayoutNode {
 function blockNode(node: BlockNode, context: LayoutContext): LayoutNode {
 	switch (node.tag) {
 		case "box":
-			return new BoxNode(node, buildFlow(node.children, context));
+			return new BoxNode(node, buildFlow(node.children, context, "LEFT", 0, true));
 		case "table":
 			return new TableNode(node, context);
 		case "bar":
@@ -348,7 +421,10 @@ function blockNode(node: BlockNode, context: LayoutContext): LayoutNode {
 type BorderKind = "single" | "double" | "thick" | "none";
 const BORDER_INSET: Record<BorderKind, number> = { single: 1, double: 4, thick: 3, none: 0 };
 
-/** Dots one pad unit spans: half a character cell, which is as fine as `<box pad>` resolves. */
+/**
+ * Dots of room inside a table cell on every side, and inside a box's border on any side its `pad`
+ * leaves alone: half a character cell.
+ */
 const PAD_UNIT_DOTS = 6;
 
 /**
@@ -361,7 +437,8 @@ const PAD_UNIT_DOTS = 6;
 class BoxNode implements LayoutNode {
 	private readonly widthPercent: number;
 	private readonly border: BorderKind;
-	private readonly padDots: number;
+	/** The dots from the border to the content on each side: the border's own, then the pad. */
+	private readonly inset: Record<Side, number>;
 
 	constructor(
 		node: BlockNode,
@@ -369,28 +446,33 @@ class BoxNode implements LayoutNode {
 	) {
 		this.widthPercent = (node.attributes.width as number | undefined) ?? 100;
 		this.border = (node.attributes.border as BorderKind | undefined) ?? "single";
-		this.padDots = ((node.attributes.pad as number | undefined) ?? 1) * PAD_UNIT_DOTS;
-	}
-
-	/** The border and padding together, charged on every side. */
-	private get inset(): number {
-		return BORDER_INSET[this.border] + this.padDots;
+		const pad = readSides(node.attributes, PAD);
+		const border = BORDER_INSET[this.border];
+		this.inset = {
+			top: border + (pad.top ?? PAD_UNIT_DOTS),
+			right: border + (pad.right ?? PAD_UNIT_DOTS),
+			bottom: border + (pad.bottom ?? PAD_UNIT_DOTS),
+			left: border + (pad.left ?? PAD_UNIT_DOTS),
+		};
 	}
 
 	measure(availableWidth: number): Size {
 		const width = Math.floor((availableWidth * this.widthPercent) / 100);
-		const inner = this.flow.measure(Math.max(0, width - 2 * this.inset));
-		return { width, height: inner.height + 2 * this.inset };
+		const inner = this.flow.measure(this.innerWidth(width));
+		return { width, height: inner.height + this.inset.top + this.inset.bottom };
 	}
 
 	paint(canvas: Canvas, x: number, y: number, availableWidth: number): void {
 		const width = Math.floor((availableWidth * this.widthPercent) / 100);
-		const inset = this.inset;
-		const innerWidth = Math.max(0, width - 2 * inset);
-		const height = this.flow.measure(innerWidth).height + 2 * inset;
+		const innerWidth = this.innerWidth(width);
+		const height = this.flow.measure(innerWidth).height + this.inset.top + this.inset.bottom;
 
 		paintBorder(canvas, x, y, width, height, this.border);
-		this.flow.paint(canvas, x + inset, y + inset, innerWidth);
+		this.flow.paint(canvas, x + this.inset.left, y + this.inset.top, innerWidth);
+	}
+
+	private innerWidth(width: number): number {
+		return Math.max(0, width - this.inset.left - this.inset.right);
 	}
 }
 
@@ -482,7 +564,7 @@ class TableNode implements LayoutNode {
 		this.group = (node.attributes.group as number | undefined) ?? null;
 		this.rows = childBlocks(node, "row").map((row) =>
 			childBlocks(row, "cell").map((cell) => ({
-				flow: buildFlow(cell.children, context, cellAlign(cell)),
+				flow: buildFlow(cell.children, context, cellAlign(cell), 0, true),
 				shade: (cell.attributes.shade as CellShade | undefined) ?? "none",
 				valign: (cell.attributes.valign as CellVAlign | undefined) ?? "middle",
 				widthPercent: (cell.attributes.width as number | undefined) ?? null,

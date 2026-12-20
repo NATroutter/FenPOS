@@ -2,6 +2,7 @@ import type { Align } from "@/lib/domain/enums";
 import type { Attributes } from "@/lib/markup/attributes";
 import type { SymbolSpec } from "@/lib/markup/blocks";
 import type { SpanStyle } from "@/lib/markup/model";
+import type { Sides } from "@/lib/markup/spacing";
 
 /**
  * A whole `data` document as a tree of nodes.
@@ -97,6 +98,8 @@ export interface ScopeNode extends Located {
 	tag: ScopeTag;
 	patch: Partial<SpanStyle>;
 	children: Node[];
+	/** The room <text> asked for around what it encloses, when it draws in a stored font. */
+	spacing?: Sides;
 }
 
 /** An alignment tag and the lines it owns. */
@@ -147,6 +150,8 @@ export interface VoidNode extends Located {
 export interface CheckNode extends Located {
 	kind: "check";
 	checked: boolean;
+	/** The room around the box, from the tag or from the list entry it marks. */
+	spacing?: Sides;
 }
 
 /** A full-width horizontal rule, drawn by repeating one character. */
@@ -154,6 +159,8 @@ export interface RuleNode extends Located {
 	kind: "rule";
 	/** Exactly one code point; a dash unless the tag said otherwise. */
 	character: string;
+	/** The room around the rule, which only one drawn inside a block can have. */
+	spacing?: Sides;
 }
 
 /** How a list marks its entries. */
@@ -179,6 +186,8 @@ export interface ListNode extends Located {
 	/** What a numbered or lettered list counts from. One under every other style, where it means nothing. */
 	start: number;
 	children: Node[];
+	/** The room around every entry's checkbox, on a check list. */
+	spacing?: Sides;
 }
 
 /**
@@ -192,6 +201,8 @@ export interface ItemNode extends Located {
 	kind: "item";
 	done: boolean;
 	children: Node[];
+	/** The room around this entry's checkbox, over what its list gives every entry. */
+	spacing?: Sides;
 }
 
 /**
@@ -204,6 +215,7 @@ export interface ItemNode extends Located {
 export interface SymbolNode extends Located {
 	kind: "symbol";
 	spec: SymbolSpec;
+	spacing?: Sides;
 }
 
 /**
@@ -229,6 +241,7 @@ export interface ImageNode extends Located {
 	ref: string;
 	source: ImageSourceRef;
 	widthPercent: number | null;
+	spacing?: Sides;
 }
 
 /** The tags that lay out a region of the paper rather than a run of text. */
@@ -285,6 +298,8 @@ export interface BlockNode extends Located {
 	children: Node[];
 	/** What this chart plots, on a `chart` block; absent on every other. */
 	chart?: ChartData;
+	/** The room outside the block. A box's pad is inside its border and is read from its attributes. */
+	spacing?: Sides;
 }
 
 /** Anything a document can hold. */

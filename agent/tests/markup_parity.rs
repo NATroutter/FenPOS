@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// The count the panel's own parity test pins, so a case deleted from the shared file is noticed
 /// on both sides.
-const EXPECTED_CASES: usize = 112;
+const EXPECTED_CASES: usize = 132;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Refusal {

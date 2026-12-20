@@ -1,5 +1,5 @@
 import { Align, BarcodeSystem, Font } from "@/lib/domain/enums";
-import type { AttributeTable } from "@/lib/markup/attributes";
+import type { AppliesWhen, AttributeSpec, AttributeTable } from "@/lib/markup/attributes";
 
 /**
  * The complete set of markup tags.
@@ -38,6 +38,58 @@ const MULTIPLIER = { kind: "integer", min: 1, max: 8 } as const;
 /** What `<chart>` can be drawn as. */
 export const CHART_TYPES = ["bar", "line", "pie", "scatter"] as const;
 
+/** The sides `margin` and `pad` set, in the order their shorthand lists them, as CSS does. */
+export const SIDES = ["top", "right", "bottom", "left"] as const;
+
+export type Side = (typeof SIDES)[number];
+
+/**
+ * Room outside an element's ink, in dots: 30 is one printed line and 12 is one column.
+ *
+ * A negative value takes blank space away instead, and never more than the element has.
+ */
+export const MARGIN = { name: "margin", min: -240, max: 240 } as const;
+
+/**
+ * Room inside an element's border, in dots. An element with no border of its own has no inside to
+ * pad, so there it is room outside the ink, added to the margin.
+ */
+export const PAD = { name: "pad", min: 0, max: 240 } as const;
+
+/** Either of the two ways of setting the room around an element. */
+export type SpacingAttribute = typeof MARGIN | typeof PAD;
+
+/** The name that sets one side alone, which beats the shorthand on the same tag: `margin-top`. */
+export function sideAttribute(spacing: SpacingAttribute, side: Side): string {
+	return `${spacing.name}-${side}`;
+}
+
+/**
+ * The shorthand and the four sides of both `margin` and `pad`, every one under the same condition.
+ *
+ * @param appliesWhen what the tag needs before any of them means anything, or nothing when they always do
+ */
+function spacingAttributes(appliesWhen?: AppliesWhen): AttributeTable {
+	const table: Record<string, AttributeSpec> = {};
+	const when = appliesWhen ? { appliesWhen } : {};
+	for (const spacing of [MARGIN, PAD]) {
+		table[spacing.name] = { kind: "sides", min: spacing.min, max: spacing.max, ...when };
+		for (const side of SIDES) {
+			table[sideAttribute(spacing, side)] = {
+				kind: "integer",
+				min: spacing.min,
+				max: spacing.max,
+				sideOf: spacing.name,
+				...when,
+			};
+		}
+	}
+	return table;
+}
+
+/** The room around an element that is drawn or printed as dots wherever it is written. */
+const SPACING = spacingAttributes();
+
 /** Every tag, keyed by the lowercase name written in markup. */
 export const TAGS: Record<string, Tag> = {
 	/** Emphasis. */
@@ -67,6 +119,12 @@ export const TAGS: Record<string, Tag> = {
 					because: "applies to a stored font, not to the printer's own",
 				},
 			},
+			// Room around the text is room in the picture of the line, and only a stored font makes one.
+			...spacingAttributes({
+				attribute: "font",
+				isNot: Font.values,
+				because: "applies to a stored font, not to the printer's own",
+			}),
 		},
 	},
 	/** Line justification. Paired, and required to own its whole line. */
@@ -92,7 +150,11 @@ export const TAGS: Record<string, Tag> = {
 	 * Void, and one of the few drawn things that shares a line with words rather than owning one:
 	 * a checkbox with nothing beside it is a box nobody can read.
 	 */
-	check: { name: "check", kind: "VOID", attributes: { state: { kind: "enum", values: ["off", "on"] } } },
+	check: {
+		name: "check",
+		kind: "VOID",
+		attributes: { state: { kind: "enum", values: ["off", "on"] }, ...SPACING },
+	},
 	/**
 	 * A list of the items it encloses, marked by `style` and numbered from `start`.
 	 *
@@ -106,27 +168,49 @@ export const TAGS: Record<string, Tag> = {
 		attributes: {
 			style: { kind: "enum", values: ["dash", "number", "letter", "check"] },
 			start: { kind: "integer", min: 1, max: 9999 },
+			// Room around every entry's checkbox, which is the one thing in a list that is drawn.
+			...spacingAttributes({
+				attribute: "style",
+				is: ["check"],
+				because: "spaces each entry's checkbox, so it applies to a check list only",
+			}),
 		},
 	},
-	/** One entry of a list; `done` crosses the box of a `check` list. */
-	item: { name: "item", kind: "PAIRED", attributes: { done: { kind: "enum", values: ["off", "on"] } } },
+	/** One entry of a list. `done` crosses the box of a `check` list, whose room it may set for itself. */
+	item: {
+		name: "item",
+		kind: "PAIRED",
+		attributes: {
+			done: { kind: "enum", values: ["off", "on"] },
+			...spacingAttributes({
+				attribute: "style",
+				on: "parent",
+				is: ["check"],
+				because: "spaces the entry's checkbox, so it applies inside a <list style=check> only",
+			}),
+		},
+	},
 	/**
 	 * A full-width horizontal rule, drawn with `char` or a dash. Required to be alone on its line.
 	 *
 	 * The character is the same spec `<fill>` takes, and is held to the same rule: it is expanded to
 	 * text on this side, so the codepage has to be able to print it.
 	 */
-	hr: { name: "hr", kind: "VOID", attributes: { char: { kind: "char" } } },
+	hr: { name: "hr", kind: "VOID", attributes: { char: { kind: "char" }, ...SPACING } },
 	/** A QR code; `size` is dots per module, bounded by ESC/POS `GS ( k` function 167. */
-	qr: { name: "qr", kind: "PAIRED", attributes: { size: { kind: "integer", min: 1, max: 16 } } },
+	qr: { name: "qr", kind: "PAIRED", attributes: { size: { kind: "integer", min: 1, max: 16 }, ...SPACING } },
 	/** A linear barcode of the symbology `type` names. */
 	barcode: {
 		name: "barcode",
 		kind: "PAIRED",
-		attributes: { type: { kind: "enum", values: BarcodeSystem.values, required: true } },
+		attributes: { type: { kind: "enum", values: BarcodeSystem.values, required: true }, ...SPACING },
 	},
 	/** A PDF417 symbol; `level` is the error-correction level, bounded by ESC/POS `GS ( k` function 069. */
-	pdf417: { name: "pdf417", kind: "PAIRED", attributes: { level: { kind: "integer", min: 0, max: 8 } } },
+	pdf417: {
+		name: "pdf417",
+		kind: "PAIRED",
+		attributes: { level: { kind: "integer", min: 0, max: 8 }, ...SPACING },
+	},
 	/** A cash drawer pulse on `pin`, 2 unless said otherwise. */
 	drawer: { name: "drawer", kind: "VOID", attributes: { pin: { kind: "enum", values: ["2", "5"] } } },
 	/**
@@ -136,18 +220,18 @@ export const TAGS: Record<string, Tag> = {
 	 * and may contain `>`, and putting it in the content reuses the `&lt;` and `&amp;` escaping every
 	 * other block already has, and adds no parsing rule of its own.
 	 */
-	image: { name: "image", kind: "PAIRED", attributes: { width: PERCENT } },
-	/** A framed region around the lines it encloses. */
+	image: { name: "image", kind: "PAIRED", attributes: { width: PERCENT, ...SPACING } },
+	/** A framed region around the lines it encloses, `pad` dots inside its border. */
 	box: {
 		name: "box",
 		kind: "PAIRED",
-		attributes: { width: PERCENT, border: BORDER, pad: { kind: "integer", min: 0, max: 8 } },
+		attributes: { width: PERCENT, border: BORDER, ...SPACING },
 	},
 	/** A grid of rows and cells. */
 	table: {
 		name: "table",
 		kind: "PAIRED",
-		attributes: { width: PERCENT, border: BORDER, group: { kind: "integer", min: 1, max: 50 } },
+		attributes: { width: PERCENT, border: BORDER, group: { kind: "integer", min: 1, max: 50 }, ...SPACING },
 	},
 	/** One row of a table. Holds cells and nothing else. */
 	row: { name: "row", kind: "PAIRED", attributes: {} },
@@ -181,6 +265,7 @@ export const TAGS: Record<string, Tag> = {
 					because: "fills under a line, so it applies to a line chart only",
 				},
 			},
+			...SPACING,
 		},
 	},
 	/** One series of a chart, its values enclosed as data; `name` is what the legend prints. */
@@ -212,7 +297,7 @@ export const TAGS: Record<string, Tag> = {
 	bar: {
 		name: "bar",
 		kind: "VOID",
-		attributes: { value: { kind: "integer", min: 0, max: 100, required: true }, width: PERCENT },
+		attributes: { value: { kind: "integer", min: 0, max: 100, required: true }, width: PERCENT, ...SPACING },
 	},
 };
 

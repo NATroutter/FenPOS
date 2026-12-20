@@ -49,6 +49,8 @@ describe("fieldsFor", () => {
 			"title",
 			"legend",
 			"area",
+			"margin",
+			"pad",
 		]);
 	});
 
@@ -73,7 +75,12 @@ describe("fieldsFor", () => {
 			expect(
 				fields.map((field) => field.name),
 				name,
-			).toEqual(Object.keys(tag.attributes));
+			).toEqual(
+				// A side of a spacing shorthand is offered through the shorthand itself.
+				Object.entries(tag.attributes)
+					.filter(([, spec]) => spec.sideOf === undefined)
+					.map(([attribute]) => attribute),
+			);
 			for (const field of fields) {
 				expect(field.label.length, `${name} ${field.name}`).toBeGreaterThan(0);
 				kinds.add(field.kind);

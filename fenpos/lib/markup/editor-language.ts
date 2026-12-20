@@ -325,7 +325,7 @@ export function valueSuggestions(context: CaretContext, stored?: StoredNames): S
 	if (spec.kind === "enum") {
 		return spec.values.map((value) => ({ label: value.toLowerCase(), kind: "value" }));
 	}
-	if (spec.kind === "integer") {
+	if (spec.kind === "integer" || spec.kind === "sides") {
 		return [{ label: "", detail: describe(spec), kind: "value" }];
 	}
 	if (spec.kind === "text" && spec.names === "font") {
@@ -437,6 +437,8 @@ function describe(spec: AttributeSpec): string {
 			return `text, at most ${spec.maxLength} characters`;
 		case "char":
 			return "one character";
+		case "sides":
+			return `1 to 4 whole numbers from ${spec.min} to ${spec.max}, separated by commas`;
 	}
 }
 

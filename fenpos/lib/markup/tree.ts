@@ -26,10 +26,13 @@ import type {
 } from "@/lib/markup/document";
 import { MARKUP_ERRORS, MarkupError, type MarkupErrorCode } from "@/lib/markup/errors";
 import type { SpanStyle } from "@/lib/markup/model";
+import { outsideSpacing, type Sides } from "@/lib/markup/spacing";
 import {
 	HOLDS_ONLY,
 	isContentTag,
+	MARGIN,
 	NOT_IN_AN_ITEM,
+	PAD,
 	PRINTER_DRAWN,
 	REQUIRED_PARENT,
 	TAGS,
@@ -178,6 +181,8 @@ interface ContentState {
 	 * which is a measurement rather than a shape, so nothing about them is settled here.
 	 */
 	shape: ContentShape | null;
+	/** The room the tag asked for around what its content becomes. */
+	spacing?: Sides;
 }
 
 /** A content tag's shape, resolved from its attributes before its content is known. */
@@ -445,9 +450,12 @@ class DocumentBuilder {
 
 		const attributes = readAttributes(tag.name, token.attributes, tag.attributes, token.line, token.column);
 		this.requirePlacement(tag, token.line, token.column);
+		// A box pads inside its border. Everything else that takes a pad has no border of its own to
+		// pad inside of, so there the pad is more room outside, on top of the margin.
+		const spacing = outsideSpacing(attributes, tag.name === "box");
 
 		if (isContentTag(tag.name)) {
-			this.openContent(tag, token, attributes);
+			this.openContent(tag, token, attributes, spacing);
 			return;
 		}
 
@@ -457,27 +465,27 @@ class DocumentBuilder {
 			case "row":
 			case "cell":
 			case "chart":
-				this.openRegion(tag, token, attributes);
+				this.openRegion(tag, token, attributes, spacing);
 				return;
 			case "series":
 			case "labels":
 				this.openDataBlock(tag, token, attributes);
 				return;
 			case "list":
-				this.openList(token, attributes);
+				this.openList(token, attributes, spacing);
 				return;
 			case "item":
-				this.openItem(token, attributes);
+				this.openItem(token, attributes, spacing);
 				return;
 			case "bar":
-				this.appendGauge(token, attributes);
+				this.appendGauge(token, attributes, spacing);
 				return;
 			case "bold":
 			case "underline":
 			case "invert":
 			case "size":
 			case "text":
-				this.openScope(tag, tag.name, token, attributes);
+				this.openScope(tag, tag.name, token, attributes, spacing);
 				return;
 			case "align":
 				this.openAlign(token, attributes);
@@ -490,10 +498,10 @@ class DocumentBuilder {
 				this.appendFill(token, attributes);
 				return;
 			case "hr":
-				this.appendRule(token, attributes);
+				this.appendRule(token, attributes, spacing);
 				return;
 			case "check":
-				this.appendCheck(token, attributes);
+				this.appendCheck(token, attributes, spacing);
 				return;
 			case "cut":
 			case "feed":
@@ -505,7 +513,7 @@ class DocumentBuilder {
 		}
 	}
 
-	private openScope(tag: Tag, scope: ScopeTag, token: OpenToken, attributes: Attributes): void {
+	private openScope(tag: Tag, scope: ScopeTag, token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
 		this.enter(tag, token, {
 			kind: "scope",
@@ -514,6 +522,7 @@ class DocumentBuilder {
 			line: token.line,
 			column: token.column,
 			children: [],
+			...(spacing ? { spacing } : {}),
 		});
 	}
 
@@ -640,11 +649,11 @@ class DocumentBuilder {
 	 * the position it was written and before the rest of the document has been read. The content
 	 * cannot be judged until it is complete, so it waits; the attributes have no reason to.
 	 */
-	private openContent(tag: Tag, token: OpenToken, attributes: Attributes): void {
+	private openContent(tag: Tag, token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
 
 		const shape = this.contentShape(tag, attributes);
-		this.enter(tag, token, null).content = { tag, parts: [], shape };
+		this.enter(tag, token, null).content = { tag, parts: [], shape, ...(spacing ? { spacing } : {}) };
 
 		// A symbol is a block of dots the printer places by itself, so it claims the printed line it
 		// is placed on. An image claims nothing: it is the one of these the layout engine can place
@@ -683,14 +692,33 @@ class DocumentBuilder {
 		this.placed(frame.owner);
 	}
 
-	private appendRule(token: OpenToken, attributes: Attributes): void {
+	private appendRule(token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
 
 		// The reader has already refused anything but one character, the same as it does for `<fill>`.
 		const character = (attributes.char as string | undefined) ?? RULE_CHARACTER;
 
+		// A rule on a line of its own is a row of characters the printer prints, which has no picture
+		// to put room around. One inside a block is drawn, and can.
+		if (spacing && this.enclosingRegion() === null) {
+			const name = spacingWritten(token);
+			throw new MarkupError(
+				MARKUP_ERRORS.invalidAttribute,
+				token.line,
+				attributeColumn(token, name),
+				name,
+				`<hr> ${name} applies to a rule drawn inside a block, not to one the printer prints on its own line`,
+			);
+		}
+
 		const frame = this.frame();
-		frame.children.push({ kind: "rule", character, line: token.line, column: token.column });
+		frame.children.push({
+			kind: "rule",
+			character,
+			line: token.line,
+			column: token.column,
+			...(spacing ? { spacing } : {}),
+		});
 		this.claimLine("hr", token.line, token.column, MARKUP_ERRORS.invalidRuleScope);
 		frame.owner.printing += 1;
 		this.placed(frame.owner);
@@ -703,7 +731,7 @@ class DocumentBuilder {
 	 * would be a box with its label on the line below. It counts as printing, so a line holding
 	 * nothing else is still a printed line.
 	 */
-	private appendCheck(token: OpenToken, attributes: Attributes): void {
+	private appendCheck(token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
 
 		const frame = this.frame();
@@ -712,6 +740,7 @@ class DocumentBuilder {
 			checked: attributes.state === "on",
 			line: token.line,
 			column: token.column,
+			...(spacing ? { spacing } : {}),
 		});
 		frame.owner.printing += 1;
 		this.placed(frame.owner);
@@ -789,7 +818,7 @@ class DocumentBuilder {
 	 * `row` and `cell` are the parts of a region rather than regions themselves, so they may be
 	 * written along one line — which is how a table is readable in source at all.
 	 */
-	private openRegion(tag: Tag, token: OpenToken, attributes: Attributes): void {
+	private openRegion(tag: Tag, token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		const block = tag.name as BlockTag;
 		if (SHARES_A_LINE.has(block)) {
 			this.requireInsideLineScope(token.line, token.column);
@@ -809,6 +838,7 @@ class DocumentBuilder {
 			children: [],
 			line: token.line,
 			column: token.column,
+			...(spacing ? { spacing } : {}),
 		});
 	}
 
@@ -850,7 +880,7 @@ class DocumentBuilder {
 	 * @throws MarkupError if the list cannot own the line it opened on, if it nests past the depth
 	 * limit, or if `start` is written on a style that counts nothing
 	 */
-	private openList(token: OpenToken, attributes: Attributes): void {
+	private openList(token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		const style = (attributes.style as ListStyle | undefined) ?? DEFAULT_LIST_STYLE;
 		const start = attributes.start as number | undefined;
 		// Refused rather than ignored, the same answer `<text>` gives `size` on one of the printer's own
@@ -876,6 +906,7 @@ class DocumentBuilder {
 			line: token.line,
 			column: token.column,
 			children: [],
+			...(spacing ? { spacing } : {}),
 		});
 	}
 
@@ -888,7 +919,7 @@ class DocumentBuilder {
 	 * @throws MarkupError if `done` is written under a style with no box to cross, or the entry nests
 	 * past the depth limit
 	 */
-	private openItem(token: OpenToken, attributes: Attributes): void {
+	private openItem(token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		const list = this.enclosingRegion();
 		const style = list?.kind === "list" ? list.style : DEFAULT_LIST_STYLE;
 		if (attributes.done !== undefined && style !== "check") {
@@ -898,6 +929,18 @@ class DocumentBuilder {
 				attributeColumn(token, "done"),
 				"done",
 				"<item> done crosses a checkbox, so it applies inside a <list style=check> only",
+			);
+		}
+		// The registry states this condition against the list, which is settled by now.
+		if (spacing && style !== "check") {
+			const name = spacingWritten(token);
+			const because = TAGS.item.attributes[name].appliesWhen?.because ?? "";
+			throw new MarkupError(
+				MARKUP_ERRORS.invalidAttribute,
+				token.line,
+				attributeColumn(token, name),
+				name,
+				`<item> ${name} ${because}`,
 			);
 		}
 
@@ -910,6 +953,7 @@ class DocumentBuilder {
 			line: token.line,
 			column: token.column,
 			children: [],
+			...(spacing ? { spacing } : {}),
 		});
 	}
 
@@ -928,7 +972,7 @@ class DocumentBuilder {
 	}
 
 	/** Appends a gauge, which encloses nothing: how full it is drawn is its `value`. */
-	private appendGauge(token: OpenToken, attributes: Attributes): void {
+	private appendGauge(token: OpenToken, attributes: Attributes, spacing?: Sides): void {
 		this.requireInsideLineScope(token.line, token.column);
 		this.enterRegion(token.line, token.column);
 
@@ -941,6 +985,7 @@ class DocumentBuilder {
 			children: [],
 			line: token.line,
 			column: token.column,
+			...(spacing ? { spacing } : {}),
 		});
 		this.placeBlock(frame.owner, "bar");
 	}
@@ -1388,6 +1433,7 @@ class DocumentBuilder {
 				widthPercent: shape.widthPercent,
 				line: frame.line,
 				column: frame.column,
+				...(content.spacing ? { spacing: content.spacing } : {}),
 			};
 		}
 
@@ -1402,7 +1448,13 @@ class DocumentBuilder {
 		if (refusal) {
 			throw new MarkupError(MARKUP_ERRORS.invalidTagArgument, frame.line, frame.column, content.tag.name, refusal);
 		}
-		return { kind: "symbol", spec, line: frame.line, column: frame.column };
+		return {
+			kind: "symbol",
+			spec,
+			line: frame.line,
+			column: frame.column,
+			...(content.spacing ? { spacing: content.spacing } : {}),
+		};
 	}
 
 	/**
@@ -1681,6 +1733,18 @@ function declaredCondition(tag: string, attribute: string): AppliesWhen {
 /** An attribute's column, for a refusal the tag's own position would point vaguely at. */
 function attributeColumn(token: OpenToken, name: string): number {
 	return token.attributes.find((attribute) => attribute.name === name)?.column ?? token.column;
+}
+
+/**
+ * The first `margin` or `pad` attribute written on a tag, in the order its table declares them:
+ * the one a refusal of them all names, the same one a condition stated in the table would name.
+ */
+function spacingWritten(token: OpenToken): string {
+	const written = new Set(token.attributes.map((attribute) => attribute.name));
+	const declared = Object.keys(tagByName(token.name)?.attributes ?? {});
+	const spacing = (name: string): boolean =>
+		[MARGIN, PAD].some((kind) => name === kind.name || name.startsWith(`${kind.name}-`));
+	return declared.find((name) => spacing(name) && written.has(name)) ?? MARGIN.name;
 }
 
 /** Tag names as a refusal reads them out: `<row>`, or `<series> and <labels>`. */

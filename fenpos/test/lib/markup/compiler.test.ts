@@ -15,6 +15,7 @@ import {
 	requireRasterFitsTheWire,
 } from "@/lib/markup/compiler";
 import type { ResolvedImages } from "@/lib/markup/images";
+import { Canvas } from "@/lib/raster/canvas";
 import { bundledFace } from "@/lib/raster/fonts";
 import { DEFAULT_LIMITS } from "@/lib/settings/settings-service";
 
@@ -647,8 +648,14 @@ describe("block line budget", () => {
 		);
 		const job = compile("job-1", "kitchen", request, limits, WIDE_SETTINGS);
 
-		expect(job.lines[0].directives).toEqual([{ type: "QR", content: "https://example.com/o/1", size: 8 }]);
-		expect(job.lines[1].directives).toEqual([{ type: "BARCODE", system: "EAN13", content: "1234567890128" }]);
+		// Both feeds always travel. A QR code is fed nothing after it, and a barcode on to the next whole
+		// line, which for its 100 dots is 20 more.
+		expect(job.lines[0].directives).toEqual([
+			{ type: "QR", content: "https://example.com/o/1", size: 8, feedBefore: 0, feedAfter: 0 },
+		]);
+		expect(job.lines[1].directives).toEqual([
+			{ type: "BARCODE", system: "EAN13", content: "1234567890128", feedBefore: 0, feedAfter: 20 },
+		]);
 		// `columns` is the exception to "unchanged": the symbol's layout is measured here and has to
 		// travel, because the printer's own default is to choose one. See `directiveSchema`.
 		expect(job.lines[2].directives).toEqual([
@@ -657,6 +664,8 @@ describe("block line budget", () => {
 				content: "ORDER-1",
 				errorLevel: 4,
 				columns: pdf417Columns(symbolGeometry({ kind: "PDF417", content: "ORDER-1", errorLevel: 4 }).widthDots),
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 		expect(job.lines[3].directives).toEqual([{ type: "DRAWER", pin: 5 }]);
@@ -714,7 +723,7 @@ describe("images on the wire", () => {
 
 	it("names a stored image at the paper's width, rather than sending its dots again", () => {
 		expect(directivesFor("<image>logo</image>")).toEqual([
-			{ type: "IMAGE", source: { kind: "REF", ref: "logo", widthDots: 120 } },
+			{ type: "IMAGE", source: { kind: "REF", ref: "logo", widthDots: 120 }, feedBefore: 0, feedAfter: 0 },
 		]);
 	});
 
@@ -723,6 +732,8 @@ describe("images on the wire", () => {
 			{
 				type: "IMAGE",
 				source: { kind: "INLINE", widthDots: 120, heightDots: 60, data: Buffer.alloc(15 * 60).toString("base64") },
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 	});
@@ -736,6 +747,8 @@ describe("images on the wire", () => {
 			{
 				type: "IMAGE",
 				source: { kind: "INLINE", widthDots: 60, heightDots: 120, data: Buffer.alloc(8 * 120).toString("base64") },
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 	});
@@ -1013,6 +1026,185 @@ describe("a document in one string", () => {
 		const job = compile("j", "d", request(legacy.join("\n")), LIMITS, settingsWith({}));
 
 		expect(job.lines).toEqual(EXPECTED_LEGACY_WIRE);
+	});
+});
+
+/**
+ * Margin and pad on every tag that takes them, as they reach the wire.
+ *
+ * Each case writes room above, below and beside one element and reads back the feeds and insets its
+ * line carries, and what that costs the line budget: the feed before, the picture and the feed after,
+ * rounded up to whole lines.
+ */
+describe("the room around an element on the wire", () => {
+	/** An outline 104 by 40 dots, inset 8 from the sides and 10 from the top and bottom. */
+	const framed = (() => {
+		const canvas = new Canvas(120, 60);
+		canvas.rect(8, 10, 104, 40, 2);
+		return canvas.pack();
+	})();
+	const stamp = (() => {
+		const canvas = new Canvas(40, 20);
+		canvas.rect(0, 0, 40, 20, 2);
+		return canvas.pack();
+	})();
+	const blank = (widthDots: number, heightDots: number) => ({
+		widthDots,
+		heightDots,
+		packed: Buffer.alloc(Math.ceil(widthDots / 8) * heightDots),
+	});
+
+	const SETTINGS: CompileSettings = {
+		columns: 10,
+		codepage: "CP437",
+		onUnsupported: "REPLACE",
+		defaultWrap: true,
+		defaultLinefeed: "LF",
+		images: new Map([
+			["framed", { width: 120, height: 60, inline: new Map([[120, framed]]) }],
+			["narrow", { width: 120, height: 60, inline: new Map([[96, blank(96, 48)]]) }],
+			["icon", { width: 40, height: 20, natural: stamp, inline: new Map() }],
+		]),
+		fonts: new Map([["mono", bundledFace()]]),
+		variables: null,
+	};
+	const WIDE: CompileSettings = { ...SETTINGS, columns: 42 };
+	const bitCount = (byte: number): number => (byte === 0 ? 0 : (byte & 1) + bitCount(byte >> 1));
+	const LIMITS: CompileLimits = { ...DEFAULT_LIMITS, maxOutputLines: 200 };
+
+	const run = (markup: string, settings = SETTINGS) =>
+		compile("j", "d", { data: markup, linefeed: "LF", variables: {} }, LIMITS, settings);
+	const first = (markup: string, settings = SETTINGS) => run(markup, settings).lines[0].directives[0];
+	const cost = (markup: string, settings = SETTINGS) =>
+		countOutputLines({ data: markup, linefeed: "LF", variables: {} }, settings, LIMITS);
+
+	/** Checks the feeds of the one drawn line `markup` compiles to, and that it costs what they add up to. */
+	const expectDrawnLine = (markup: string, feedBefore: number, feedAfter: number) => {
+		const directive = first(markup);
+		expect(directive, markup).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" }, feedBefore, feedAfter });
+		const height = directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+		expect(cost(markup), markup).toBe(Math.ceil((feedBefore + height + feedAfter) / 30));
+	};
+
+	it.each([
+		["<text font=mono size=24 margin-top=30 margin-bottom=6>Hi</text>"],
+		["<image margin-top=30 margin-bottom=6>icon</image> x"],
+		["<bar value=50 margin-top=30 margin-bottom=6>"],
+		["<box margin-top=30 margin-bottom=6>\nA\n</box>"],
+		["<table margin-top=30 margin-bottom=6>\n<row><cell>A</cell></row>\n</table>"],
+		["<chart type=bar margin-top=30 margin-bottom=6>\n<series>3,1</series>\n</chart>"],
+		["<check margin-top=30 margin-bottom=6> milk"],
+		["<list style=check margin-top=30 margin-bottom=6>\n<item>milk</item>\n</list>"],
+		["<list style=check>\n<item margin-top=30 margin-bottom=6>milk</item>\n</list>"],
+	])("feeds the room above and below a drawn line: %s", (markup) => {
+		expectDrawnLine(markup, 30, 6);
+	});
+
+	it("takes the largest room either side asks for on a shared line", () => {
+		expectDrawnLine("<image margin-top=12>icon</image><image margin=30,0,6>icon</image> x", 30, 6);
+	});
+
+	it("feeds a drawn line on to the next whole line when nothing sets its bottom", () => {
+		const directive = first("<text font=mono size=24 margin-top=12>Hi</text>");
+		const height = directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		expect(directive).toMatchObject({ feedBefore: 12, feedAfter: (30 - ((12 + height) % 30)) % 30 });
+	});
+
+	it("draws the room around a rule inside a block into the block, not onto the wire", () => {
+		const plain = first("<box>\n<hr>\n</box>");
+		const roomy = first("<box>\n<hr margin=12,0>\n</box>");
+		const heightOf = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		expect(roomy).toMatchObject({ feedBefore: 0 });
+		expect(heightOf(roomy)).toBe(heightOf(plain) + 24);
+	});
+
+	it("trims blank rows off a drawn line with a negative margin, and never its ink", () => {
+		const plain = first("<image>icon</image> x");
+		const trimmed = first("<image margin=-240,0>icon</image> x");
+		const heightOf = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		const ink = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE"
+				? [...Buffer.from(directive.source.data, "base64")].reduce((sum, byte) => sum + bitCount(byte), 0)
+				: 0;
+
+		// The text row is 24 dots and the stamp 20, so four rows are blank and go. Every dot of ink stays.
+		expect(heightOf(trimmed)).toBe(20);
+		expect(heightOf(plain)).toBe(24);
+		expect(ink(trimmed)).toBe(ink(plain));
+		expect(trimmed).toMatchObject({ feedBefore: 0 });
+	});
+
+	it("sends a QR code's room as feeds and insets, and costs it whole lines", () => {
+		const directive = first("<qr margin=12,24>x</qr>", WIDE);
+		const height = symbolGeometry({ kind: "QR", content: "x", size: 6 }).heightDots;
+
+		expect(directive).toEqual({
+			type: "QR",
+			content: "x",
+			size: 6,
+			feedBefore: 12,
+			feedAfter: 12,
+			insetLeft: 24,
+			insetRight: 24,
+		});
+		expect(cost("<qr margin=12,24>x</qr>", WIDE)).toBe(Math.ceil((24 + height) / 30));
+	});
+
+	it("feeds a barcode on to the next whole line from below its top room", () => {
+		const markup = "<barcode type=CODE128 margin-top=30>AB</barcode>";
+
+		// 30 + 100 dots end 20 short of the fifth line.
+		expect(first(markup, WIDE)).toMatchObject({ type: "BARCODE", feedBefore: 30, feedAfter: 20 });
+		expect(cost(markup, WIDE)).toBe(5);
+		expect(first("<barcode type=CODE128 margin-bottom=0>AB</barcode>", WIDE)).toMatchObject({ feedAfter: 0 });
+	});
+
+	it("reads a negative margin on a symbol as no room, since the printer draws it", () => {
+		expect(first("<pdf417 margin=-30>x</pdf417>", WIDE)).toMatchObject({
+			type: "PDF417",
+			feedBefore: 0,
+			feedAfter: 0,
+		});
+		expect(first("<pdf417 margin=-30>x</pdf417>", WIDE)).not.toHaveProperty("insetLeft");
+	});
+
+	it("adds a symbol's pad to its margin, since it has no border to pad inside", () => {
+		expect(first("<qr margin-top=6 pad-top=6>x</qr>", WIDE)).toMatchObject({ feedBefore: 12 });
+	});
+
+	it("refuses a symbol whose margins leave too little paper for it", () => {
+		const thrown = refusal(() => run("<qr margin=0,240>x</qr>", WIDE));
+
+		expect(thrown.message).toMatch(/its margins take 480 more/);
+	});
+
+	it("trims an image on a line of its own down to its ink, and sends the dots that are left", () => {
+		const directive = first("<image margin=-30>framed</image>");
+
+		expect(directive).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE", widthDots: 104, heightDots: 40 },
+			feedBefore: 0,
+			// A bottom that is set, even to a trim, replaces the feed on to the next whole line.
+			feedAfter: 0,
+		});
+		expect(cost("<image margin=-30>framed</image>")).toBe(2);
+	});
+
+	it("prints an image with side margins as a share of the paper they leave", () => {
+		expect(first("<image margin=6,12>narrow</image>")).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE", widthDots: 96, heightDots: 48 },
+			feedBefore: 6,
+			feedAfter: 6,
+			insetLeft: 12,
+			insetRight: 12,
+		});
 	});
 });
 

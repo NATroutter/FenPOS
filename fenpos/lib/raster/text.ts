@@ -3,6 +3,7 @@ import type { Align, Codepage, UnsupportedPolicy } from "@/lib/domain/enums";
 import { UnsupportedCharacterError } from "@/lib/markup/errors";
 import { share } from "@/lib/markup/fill";
 import { PLAIN, type SpanStyle } from "@/lib/markup/model";
+import { blankColumns } from "@/lib/markup/placement";
 import type { Canvas } from "@/lib/raster/canvas";
 import type { Typeface } from "@/lib/raster/fonts";
 import { cachedGlyph } from "@/lib/raster/glyph-cache";
@@ -56,7 +57,23 @@ export interface InlineCheck {
 	style: SpanStyle;
 }
 
-export type InlineItem = InlineRun | InlineFill | InlineImage | InlineCheck;
+/**
+ * Room beside an element in the row: `margin-left` written before it, `margin-right` after it.
+ *
+ * `dots` is how far the row moves on. A negative value pulls the element and its neighbour together
+ * by up to the blank columns at that edge of the element, and never into its ink. `above` and `below`
+ * are room the element asks for over and under the row it lands on.
+ */
+export interface InlineGap {
+	kind: "gap";
+	dots: number;
+	/** Whether the gap is written before the element it belongs to, or after it. */
+	edge: "before" | "after";
+	above: number;
+	below: number;
+}
+
+export type InlineItem = InlineRun | InlineFill | InlineImage | InlineCheck | InlineGap;
 
 /** What the flow needs from its surroundings: which font a style selects, and what to do with a gap in it. */
 export interface TextContext {
@@ -80,8 +97,13 @@ export interface Cell {
 /** One laid-out row. `width` is what the cells actually occupy, which is not the width they were given. */
 export interface TextRow {
 	width: number;
+	/** The whole row, the room above and below it included. */
 	height: number;
 	cells: Cell[];
+	/** Room the row's elements asked for above it, inside `height`. */
+	above?: number;
+	/** Room the row's elements asked for below it, inside `height`. */
+	below?: number;
 }
 
 /** The character the `REPLACE` policy stands in for anything the face lacks. */
@@ -136,7 +158,19 @@ interface CheckAtom {
 	space: false;
 }
 
-type Atom = GlyphAtom | FillAtom | ImageAtom | CheckAtom;
+/** Room beside an element. `width` is settled once the element beside it is measured. */
+interface GapAtom {
+	kind: "gap";
+	dots: number;
+	edge: "before" | "after";
+	above: number;
+	below: number;
+	width: number;
+	height: 0;
+	space: false;
+}
+
+type Atom = GlyphAtom | FillAtom | ImageAtom | CheckAtom | GapAtom;
 
 /**
  * Lays out a line's inline items into rows of placed cells.
@@ -181,10 +215,12 @@ export function layoutText(
 export function paintRows(canvas: Canvas, rows: TextRow[], x: number, y: number): number {
 	let top = y;
 	for (const row of rows) {
+		const above = row.above ?? 0;
+		const content = row.height - above - (row.below ?? 0);
 		for (const cell of row.cells) {
 			// Floored: a cell an odd number of dots shorter than its row sits one dot high rather than
 			// straddling a dot boundary it cannot land on.
-			cell.paint(canvas, x + cell.x, top + Math.floor((row.height - cell.height) / 2));
+			cell.paint(canvas, x + cell.x, top + above + Math.floor((content - cell.height) / 2));
 		}
 		top += row.height;
 	}
@@ -204,7 +240,7 @@ export function textHeight(rows: TextRow[]): number {
  */
 function blankHeight(items: InlineItem[], context: TextContext): number {
 	for (const item of items) {
-		if (item.kind !== "image" && item.kind !== "check") {
+		if (item.kind === "run" || item.kind === "fill") {
 			return context.typeface(item.style).cellHeight;
 		}
 	}
@@ -216,6 +252,10 @@ function measure(items: InlineItem[], context: TextContext): Atom[] {
 	const atoms: Atom[] = [];
 
 	for (const item of items) {
+		if (item.kind === "gap") {
+			atoms.push({ ...item, width: 0, height: 0, space: false });
+			continue;
+		}
 		if (item.kind === "check") {
 			atoms.push(checkAtom(item, context));
 			continue;
@@ -280,7 +320,58 @@ function measure(items: InlineItem[], context: TextContext): Atom[] {
 		}
 	}
 
+	settleGaps(atoms);
 	return atoms;
+}
+
+/**
+ * Gives every gap its width, now that the element beside it is measured.
+ *
+ * A positive gap is that much room. A negative one takes back blank columns at the element's own
+ * edge, the first atom after a gap written before the element or the last one before a gap written
+ * after it, and no more than that edge has blank: room can be taken away, ink cannot.
+ */
+function settleGaps(atoms: Atom[]): void {
+	for (const [index, atom] of atoms.entries()) {
+		if (atom.kind !== "gap") {
+			continue;
+		}
+		if (atom.dots >= 0) {
+			atom.width = atom.dots;
+			continue;
+		}
+		const step = atom.edge === "before" ? 1 : -1;
+		let at = index + step;
+		while (at >= 0 && at < atoms.length && atoms[at].kind === "gap") {
+			at += step;
+		}
+		const neighbour = atoms[at];
+		const blank = neighbour === undefined ? 0 : blankEdge(neighbour, atom.edge === "before" ? "left" : "right");
+		atom.width = -Math.min(-atom.dots, blank);
+	}
+}
+
+/** The blank columns at one edge of an atom: what a negative margin may take back. */
+function blankEdge(atom: Atom, edge: "left" | "right"): number {
+	switch (atom.kind) {
+		case "glyph": {
+			if (atom.space || atom.glyph.width === 0) {
+				return atom.width;
+			}
+			const before = Math.max(0, atom.glyph.left) * atom.style.widthMult;
+			const after = Math.max(0, atom.glyph.advance - atom.glyph.left - atom.glyph.width) * atom.style.widthMult;
+			return Math.min(atom.width, edge === "left" ? before : after);
+		}
+		case "check": {
+			const before = Math.floor((atom.width - atom.side) / 2);
+			return edge === "left" ? before : atom.width - atom.side - before;
+		}
+		case "image":
+			return blankColumns(atom.raster, edge);
+		case "fill":
+		case "gap":
+			return 0;
+	}
 }
 
 /**
@@ -424,10 +515,16 @@ function buildRow(atoms: Atom[], availableWidth: number, align: Align, blank: nu
 	spendFills(atoms, availableWidth);
 
 	let content = 0;
-	let height = atoms.length === 0 ? blank : 0;
+	let height = atoms.some((atom) => atom.kind !== "gap") ? 0 : blank;
+	let above = 0;
+	let below = 0;
 	for (const atom of atoms) {
 		content += atom.width;
 		height = Math.max(height, atom.height);
+		if (atom.kind === "gap") {
+			above = Math.max(above, atom.above);
+			below = Math.max(below, atom.below);
+		}
 	}
 
 	let x = offset;
@@ -439,11 +536,19 @@ function buildRow(atoms: Atom[], availableWidth: number, align: Align, blank: nu
 
 	const cells: Cell[] = [];
 	for (const atom of atoms) {
-		cells.push({ x, width: atom.width, height: atom.height, paint: painterFor(atom) });
+		// A gap moves the row on and draws nothing.
+		if (atom.kind !== "gap") {
+			cells.push({ x, width: atom.width, height: atom.height, paint: painterFor(atom) });
+		}
 		x += atom.width;
 	}
 
-	return { width: offset + content, height, cells };
+	const row: TextRow = { width: offset + content, height: height + above + below, cells };
+	if (above > 0 || below > 0) {
+		row.above = above;
+		row.below = below;
+	}
+	return row;
 }
 
 /**
@@ -535,7 +640,7 @@ function paintCheck(canvas: Canvas, atom: CheckAtom, x: number, y: number): void
 	}
 }
 /** Builds the closure a cell paints itself with. Each one holds its own atom, already fully measured. */
-function painterFor(atom: Atom): (canvas: Canvas, x: number, y: number) => void {
+function painterFor(atom: Exclude<Atom, GapAtom>): (canvas: Canvas, x: number, y: number) => void {
 	if (atom.kind === "check") {
 		return (canvas, x, y) => {
 			paintCheck(canvas, atom, x, y);

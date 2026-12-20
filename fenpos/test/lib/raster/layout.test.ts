@@ -85,6 +85,101 @@ describe("renderRasterLine", () => {
 	});
 });
 
+/** The first and last inked column and row of a raster, or null for a blank one. */
+function inkBounds(raster: ReturnType<typeof renderRasterLine>) {
+	const canvas = new Canvas(raster.widthDots, raster.heightDots);
+	canvas.blit(raster, 0, 0);
+	let left = Number.POSITIVE_INFINITY;
+	let right = -1;
+	let top = Number.POSITIVE_INFINITY;
+	let bottom = -1;
+	for (let y = 0; y < raster.heightDots; y++) {
+		for (let x = 0; x < raster.widthDots; x++) {
+			if (canvas.get(x, y)) {
+				left = Math.min(left, x);
+				right = Math.max(right, x);
+				top = Math.min(top, y);
+				bottom = Math.max(bottom, y);
+			}
+		}
+	}
+	return right < 0 ? null : { left, right, top, bottom };
+}
+
+/** Lays one document out as a drawn line. */
+const drawn = (markup: string) => renderRasterLine(parseDocument(markup).nodes, context);
+
+describe("the room around a drawn element", () => {
+	it("moves a block right by its left margin, and narrows it by both", () => {
+		const plain = inkBounds(drawn("<bar value=100>"));
+		const moved = inkBounds(drawn("<bar value=100 margin-left=24 margin-right=36>"));
+
+		expect(plain?.left).toBe(0);
+		expect(moved?.left).toBe(24);
+		expect(moved?.right).toBe(383 - 36);
+	});
+
+	it("reads the shorthand in CSS order and lets a longhand beat it, written either side", () => {
+		const shorthand = inkBounds(drawn('<bar value=100 margin="0, 36, 0, 24">'));
+		const before = inkBounds(drawn("<bar value=100 margin-left=12 margin=0,36,0,24>"));
+		const after = inkBounds(drawn("<bar value=100 margin=0,36,0,24 margin-left=12>"));
+
+		expect(shorthand).toMatchObject({ left: 24, right: 383 - 36 });
+		expect(before?.left).toBe(12);
+		expect(after?.left).toBe(12);
+	});
+
+	it("centres a block inside the width its margins leave, not inside the paper", () => {
+		const box = (margin: string) => inkBounds(drawn(`<align to=center><box width=50 ${margin}>\nA\n</box></align>`));
+		const centred = box("");
+		const shifted = box("margin-left=96");
+
+		// Half of the 384 dots is a 192-dot box centred at 96. With 96 dots taken off the left, its
+		// width is half of the 288 that are left and it is centred in them: 96 + (288 - 144) / 2.
+		expect(centred?.left).toBe(96);
+		expect(shifted?.left).toBe(96 + 72);
+	});
+
+	it("puts room beside an inline image as a gap in its row", () => {
+		const plain = inkBounds(drawn("<image>icon</image>x"));
+		const spaced = inkBounds(drawn("<image margin-left=30>icon</image>x"));
+
+		expect(plain?.left).toBe(0);
+		expect(spaced?.left).toBe(30);
+	});
+
+	it("never trims ink with a negative inline margin", () => {
+		const a = inkBounds(drawn("<text font=mono size=24>ab</text><image>icon</image>"));
+		const pulled = inkBounds(drawn("<text font=mono size=24>ab</text><image margin-left=-240>icon</image>"));
+
+		// The stamp's outline is ink on its very first column, so nothing of it can be taken away.
+		expect(pulled?.right).toBe(a?.right);
+	});
+
+	it("pads a box inside its border in dots, side by side", () => {
+		const even = drawn("<box pad=12>\nA\n</box>");
+		const uneven = drawn("<box pad=0,0,30,0>\nA\n</box>");
+
+		expect(even.heightDots).toBe(24 + 2 * (1 + 12));
+		expect(uneven.heightDots).toBe(24 + 2 + 30);
+	});
+
+	it("draws the room above and below an element nested in a block, and ignores a negative one", () => {
+		const plain = drawn("<box>\n<bar value=100>\n</box>");
+		const roomy = drawn("<box>\n<bar value=100 margin=12,0>\n</box>");
+		const negative = drawn("<box>\n<bar value=100 margin=-12,0>\n</box>");
+
+		expect(roomy.heightDots).toBe(plain.heightDots + 24);
+		expect(negative.heightDots).toBe(plain.heightDots);
+	});
+
+	it("adds a pad to a margin on an element with no border", () => {
+		const both = inkBounds(drawn("<bar value=100 margin-left=12 pad-left=12>"));
+
+		expect(both?.left).toBe(24);
+	});
+});
+
 describe("BoxNode", () => {
 	it("frames its content with a single border and half-cell padding", () => {
 		const raster = renderRasterLine(parseDocument("<box>\nHello\n</box>").nodes, context);
@@ -100,7 +195,7 @@ describe("BoxNode", () => {
 			"box-double-half",
 		);
 		expectRasterToMatchGolden(
-			renderRasterLine(parseDocument("<box border=thick pad=2>\nA\n</box>").nodes, context),
+			renderRasterLine(parseDocument("<box border=thick pad=12>\nA\n</box>").nodes, context),
 			"box-thick",
 		);
 	});

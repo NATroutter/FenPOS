@@ -1,7 +1,7 @@
 use fenpos_agent::enums::{Align, BarcodeSystem, CutMode, Font};
 use fenpos_agent::markup::error::{self, MarkupError};
 use fenpos_agent::markup::images::{ImageResolver, NoImages};
-use fenpos_agent::markup::model::{Directive, Image, Line};
+use fenpos_agent::markup::model::{Directive, Image, Line, Spacing};
 use fenpos_agent::markup::parser::{parse, parse_document};
 
 fn p(source: &str) -> Line {
@@ -955,4 +955,89 @@ fn drops_indentation_and_the_newline_before_a_closing_tag_on_a_later_line() {
 
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].spans[0].text, "a");
+}
+
+// Margin and pad
+
+/// The room the one block on a line was asked for.
+fn spacing(line: &Line) -> Spacing {
+    match &line.directives[0] {
+        Directive::Qr { spacing, .. }
+        | Directive::Barcode { spacing, .. }
+        | Directive::Pdf417 { spacing, .. }
+        | Directive::Image { spacing, .. } => *spacing,
+        other => panic!("not a block: {other:?}"),
+    }
+}
+
+#[test]
+fn reads_the_margin_shorthand_in_css_order_and_lets_a_side_beat_it() {
+    let room = spacing(&p("<qr margin-left=6 margin=12,24>a</qr>"));
+
+    assert_eq!(
+        room,
+        Spacing {
+            before: 12,
+            after: Some(12),
+            left: 6,
+            right: 24,
+        }
+    );
+}
+
+#[test]
+fn adds_a_pad_to_the_margin_and_reads_a_negative_side_as_no_room() {
+    let room = spacing(&p("<pdf417 margin=-30,6 pad-top=12 pad-left=6>a</pdf417>"));
+
+    assert_eq!(
+        room,
+        Spacing {
+            before: 0,
+            after: Some(0),
+            left: 12,
+            right: 6,
+        }
+    );
+}
+
+#[test]
+fn leaves_a_side_nothing_set_to_the_renderer_default() {
+    let room = spacing(&p("<barcode type=CODE128 margin-top=30>AB</barcode>"));
+
+    assert_eq!(room.before, 30);
+    assert_eq!(room.after, None);
+    assert_eq!(spacing(&p("<qr>a</qr>")), Spacing::DEFAULT);
+}
+
+#[test]
+fn feeds_around_an_image_but_leaves_its_width_to_what_was_synced() {
+    let line = with(&logo_at_any_width(), "<image margin=6,24>logo</image>").unwrap();
+
+    assert_eq!(
+        spacing(&line),
+        Spacing {
+            before: 6,
+            after: Some(6),
+            left: 0,
+            right: 0,
+        }
+    );
+}
+
+#[test]
+fn refuses_room_the_console_has_no_way_to_give() {
+    let rule = refused("<hr margin=6>");
+    assert_eq!(rule.code, error::INVALID_ATTRIBUTE);
+    assert_eq!(rule.column, 5);
+    assert_eq!(
+        rule.message,
+        "<hr> margin applies to a rule drawn inside a block, not to one the printer prints on its own line"
+    );
+
+    let text = refused("<text font=b pad=6>a</text>");
+    assert_eq!(text.column, 14);
+    assert_eq!(
+        text.message,
+        "<text> pad applies to a stored font, not to the printer's own"
+    );
 }

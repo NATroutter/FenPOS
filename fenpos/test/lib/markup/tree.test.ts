@@ -420,7 +420,7 @@ describe("block tags", () => {
 		expect(block("<box width=60 border=double pad=0>\nhi\n</box>")).toMatchObject({
 			kind: "block",
 			tag: "box",
-			attributes: { width: 60, border: "double", pad: 0 },
+			attributes: { width: 60, border: "double", pad: "0,0,0,0" },
 			children: [{ kind: "break" }, { kind: "text", text: "hi" }, { kind: "break" }],
 		});
 	});
@@ -617,5 +617,69 @@ describe("block tags", () => {
 
 	it("marks a raster line", () => {
 		expect(needsRaster(build("<box>\nx\n</box>").nodes)).toBe(true);
+	});
+});
+
+describe("margin and pad", () => {
+	const spacingOf = (source: string): unknown => (build(source).nodes[0] as { spacing?: unknown }).spacing;
+
+	it("reads the shorthand in CSS order, from one value to four", () => {
+		expect(spacingOf("<qr margin=6>x</qr>")).toEqual({ top: 6, right: 6, bottom: 6, left: 6 });
+		expect(spacingOf("<qr margin=6,12>x</qr>")).toEqual({ top: 6, right: 12, bottom: 6, left: 12 });
+		expect(spacingOf('<qr margin="6, 12, 18">x</qr>')).toEqual({ top: 6, right: 12, bottom: 18, left: 12 });
+		expect(spacingOf("<qr margin=6,12,18,24>x</qr>")).toEqual({ top: 6, right: 12, bottom: 18, left: 24 });
+	});
+
+	it("lets a longhand beat the shorthand whichever is written first", () => {
+		expect(spacingOf("<qr margin-top=30 margin=6>x</qr>")).toEqual({ top: 30, right: 6, bottom: 6, left: 6 });
+		expect(spacingOf("<qr margin=6 margin-top=30>x</qr>")).toEqual({ top: 30, right: 6, bottom: 6, left: 6 });
+	});
+
+	it("leaves a side nothing set as unset, so the default still decides it", () => {
+		expect(spacingOf("<barcode type=CODE128 margin-top=12>x</barcode>")).toEqual({
+			top: 12,
+			right: null,
+			bottom: null,
+			left: null,
+		});
+		expect(spacingOf("<qr>x</qr>")).toBeUndefined();
+	});
+
+	it("adds a pad to a margin on an element with no border, and keeps a box's pad inside", () => {
+		expect(spacingOf("<qr margin=6 pad=12>x</qr>")).toEqual({ top: 18, right: 18, bottom: 18, left: 18 });
+		expect(spacingOf("<box margin=6 pad=12>\nx\n</box>")).toEqual({ top: 6, right: 6, bottom: 6, left: 6 });
+	});
+
+	it("refuses a value out of range or a shorthand of more than four", () => {
+		expect(refusal("<qr margin=241>x</qr>").message).toMatch(/margin/);
+		expect(refusal("<qr margin=1,2,3,4,5>x</qr>").message).toMatch(
+			/1 to 4 whole numbers from -240 to 240, separated by commas/,
+		);
+		expect(refusal("<qr pad=-1>x</qr>").message).toMatch(/pad/);
+	});
+
+	it("refuses room around a rule the printer prints on its own line", () => {
+		const refused = refusal("<hr margin=6>");
+
+		expect(refused.code).toBe(MARKUP_ERRORS.invalidAttribute);
+		expect(refused.message).toContain(
+			"<hr> margin applies to a rule drawn inside a block, not to one the printer prints on its own line",
+		);
+		expect(() => build("<box>\n<hr margin=6>\n</box>")).not.toThrow();
+	});
+
+	it("refuses room around text in the printer's own font", () => {
+		expect(refusal("<text font=a margin=6>x</text>").message).toContain(
+			"applies to a stored font, not to the printer's own",
+		);
+		expect(() => build("<text font=mono size=24 margin=6>x</text>")).not.toThrow();
+	});
+
+	it("takes room around a checkbox only in a check list", () => {
+		expect(() => build("<list style=check margin=6>\n<item margin-left=12>x</item>\n</list>")).not.toThrow();
+		expect(refusal("<list margin=6>\n<item>x</item>\n</list>").message).toContain("applies to a check list only");
+		expect(refusal("<list>\n<item pad=6>x</item>\n</list>").message).toContain(
+			"<item> pad spaces the entry's checkbox, so it applies inside a <list style=check> only",
+		);
 	});
 });
