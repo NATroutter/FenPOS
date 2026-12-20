@@ -1,3 +1,4 @@
+
 <div align="center">
 
 <img src=".github/assets/fenpos-lockup.png" alt="FenPOS" width="360">
@@ -17,7 +18,7 @@ receipt printer, tinker with one or build something of their own on top of it.**
 
 <br>
 
-https://github.com/user-attachments/assets/71ad2021-c401-4d45-975b-5865205a1adf
+https://github.com/user-attachments/assets/d72fc78f-9c34-4956-a3e1-b431f863a118
 
 </div>
 
