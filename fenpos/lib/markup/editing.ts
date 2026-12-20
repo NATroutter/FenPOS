@@ -100,7 +100,8 @@ export interface SeriesDraft {
  */
 export type InsertData =
 	| { kind: "chart"; series: readonly SeriesDraft[]; labels: string }
-	| { kind: "table"; rows: readonly (readonly string[])[] };
+	| { kind: "table"; rows: readonly (readonly string[])[] }
+	| { kind: "list"; items: readonly string[] };
 
 /**
  * A box wraps whatever is selected rather than replacing it, the same as any other paired tag — but
@@ -161,6 +162,35 @@ function tableEdit(
 	lines.push("</table>");
 
 	const insert = lines.join("\n");
+	return { insert, selectionFrom: insert.length, selectionTo: insert.length };
+}
+
+/**
+ * A list holds items and nothing else, one to a line, so its entries come from the dialog or else
+ * from the selected lines, each line becoming one item. With neither, two empty items are written and
+ * the caret is left in the first, the way a table's skeleton leaves it in the first cell.
+ *
+ * @param tag the `list` tag itself, for the attribute rules every opening tag obeys
+ * @param selected the text currently selected, empty for a bare caret
+ * @param attributes what the caller collected
+ * @param items the entries a dialog collected, which win over the selection when there are any
+ */
+function listEdit(
+	tag: Tag,
+	selected: string,
+	attributes: Readonly<Record<string, string>>,
+	items: readonly string[] | undefined,
+): MarkupEdit {
+	const entries = (items ?? selected.split("\n")).map((item) => item.trim()).filter((item) => item !== "");
+	const open = openingTag(tag, attributes);
+
+	if (entries.length === 0) {
+		const before = `${open}\n  <item>`;
+		const insert = `${before}</item>\n  <item></item>\n</list>`;
+		return { insert, selectionFrom: before.length, selectionTo: before.length };
+	}
+
+	const insert = [open, ...entries.map((item) => `  <item>${contentText(item)}</item>`), "</list>"].join("\n");
 	return { insert, selectionFrom: insert.length, selectionTo: insert.length };
 }
 
@@ -278,6 +308,9 @@ export function markupEdit(
 	}
 	if (tag.name === "table") {
 		return data?.kind === "table" ? tableEdit(tag, written, data.rows) : tableSkeleton(tag, written);
+	}
+	if (tag.name === "list") {
+		return listEdit(tag, selected, written, data?.kind === "list" ? data.items : undefined);
 	}
 	if (tag.name === "chart") {
 		if (!attributes?.type) {

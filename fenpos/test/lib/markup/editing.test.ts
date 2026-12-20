@@ -317,3 +317,24 @@ describe("a tag whose structure was collected", () => {
 		}
 	});
 });
+
+describe("a list", () => {
+	it("writes one item per line the dialog collected, and leaves the caret after the list", () => {
+		const edit = markupEdit("list", "", { style: "number" }, { kind: "list", items: ["Flat white", " ", "Croissant"] });
+		const insert = "<list style=number>\n  <item>Flat white</item>\n  <item>Croissant</item>\n</list>";
+		expect(edit).toEqual({ insert, selectionFrom: insert.length, selectionTo: insert.length });
+		expect(parseDocument(insert).nodes).toHaveLength(1);
+	});
+
+	it("turns the selected lines into items when the dialog collected none", () => {
+		expect(markupEdit("list", "Eggs\nMilk\n")?.insert).toBe(
+			"<list>\n  <item>Eggs</item>\n  <item>Milk</item>\n</list>",
+		);
+	});
+
+	it("writes two empty items with the caret in the first when there is nothing to list", () => {
+		const edit = markupEdit("list", "", { style: "check" });
+		expect(edit?.insert).toBe("<list style=check>\n  <item></item>\n  <item></item>\n</list>");
+		expect(edit?.selectionFrom).toBe("<list style=check>\n  <item>".length);
+	});
+});

@@ -71,7 +71,9 @@ export type InsertTag =
 	| "bar"
 	| "text"
 	| "table"
-	| "box";
+	| "box"
+	| "check"
+	| "list";
 
 /** What the dialog asks for, and how it explains itself, per tag. */
 const PROMPTS: Record<InsertTag, { title: string; description: string }> = {
@@ -124,6 +126,16 @@ const PROMPTS: Record<InsertTag, { title: string; description: string }> = {
 		title: "Insert a box",
 		description:
 			"A frame around whole lines. Whatever is selected in the editor is framed; with nothing selected the caret is left inside the box to type into.",
+	},
+	check: {
+		title: "Insert a checkbox",
+		description:
+			"A box drawn at the height of the text beside it, ticked when the state is on. Type the text it belongs to after it on the same line.",
+	},
+	list: {
+		title: "Insert a list",
+		description:
+			"One item per line, marked with a dash, a number, a letter or a checkbox. Left empty, the selected lines become the items, or two empty items are written to fill in.",
 	},
 };
 
@@ -316,6 +328,9 @@ export function InsertDialog({
 		if (tag === "table") {
 			return { kind: "table", rows: cells };
 		}
+		if (tag === "list" && trimmedContent !== "") {
+			return { kind: "list", items: trimmedContent.split("\n") };
+		}
 		return undefined;
 	};
 
@@ -390,6 +405,20 @@ export function InsertDialog({
 						) : null}
 
 						{tag === "table" ? <TableData cells={cells} onCells={setCells} /> : null}
+
+						{tag === "list" ? (
+							<Field>
+								<FieldLabel htmlFor="insert-list-items">Items</FieldLabel>
+								<Textarea
+									id="insert-list-items"
+									value={content}
+									rows={4}
+									placeholder={"Flat white\nCroissant, warmed"}
+									onChange={(event) => setContent(event.target.value)}
+								/>
+								<FieldDescription>One item per line. Left empty, the selected lines are used instead.</FieldDescription>
+							</Field>
+						) : null}
 
 						{tag === "barcode" || tag === "qr" || tag === "pdf417" ? (
 							<Field>
