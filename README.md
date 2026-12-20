@@ -2,8 +2,8 @@
 
 <img src=".github/assets/fenpos-lockup.png" alt="FenPOS" width="360">
 
-**Thermal receipt printing for shops and restaurants, where the printers are in different
-rooms from each other, and from the machine that talks to them.**
+**Self-hosted thermal receipt printing over an HTTP API, for anyone who wants to automate a
+receipt printer, tinker with one or build something of their own on top of it.**
 
 [![Build](https://img.shields.io/github/actions/workflow/status/NATroutter/FenPOS/images.yml?branch=master&label=build&style=for-the-badge&logo=github)](https://github.com/NATroutter/FenPOS/actions/workflows/images.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](agent/LICENSE)
@@ -25,10 +25,14 @@ https://github.com/user-attachments/assets/71ad2021-c401-4d45-975b-5865205a1adf
 
 ## What it is
 
-A restaurant has a printer at the bar, one in the kitchen and one at the counter. They are in
-different rooms, sometimes different buildings, and they cannot all hang off one machine.
+FenPOS turns ESC/POS receipt printers into something any program can print to. Send a short
+markup document to an HTTP endpoint and it comes out on paper, with text styles, tables, images,
+charts, QR codes and barcodes. A point of sale is one use. A daily summary from a script, a
+printout from home automation, a to-do list or a puzzle every morning are others.
 
-FenPOS splits that into a **server** you run once and an **agent** you run at each site.
+The printers do not have to sit next to the server. A restaurant might have one at the bar, one
+in the kitchen and one at the counter. A hobbyist might have one on a Raspberry Pi across the
+house. FenPOS splits that into a **server** you run once and an **agent** you run at each site.
 
 |  | What it does | Image |
 |---|---|---|
@@ -41,7 +45,7 @@ port to scan and no endpoint to attack.
 
 ```mermaid
 flowchart LR
-    POS["POS / till<br/><i>your software</i>"] -- "HTTPS + API key" --> S
+    POS["Your software<br/><i>POS, script, automation</i>"] -- "HTTPS + API key" --> S
     Browser["Admin panel"] -- HTTPS --> S
     S["<b>FenPOS server</b><br/>validates · compiles to IR<br/>SQLite"]
     S -. "WebSocket<br/><b>agent dials out</b>" .-> A1["Agent · bar"]
@@ -134,7 +138,7 @@ docker compose -f compose.agent.yaml up -d
 
 ### 3 · Both on one machine
 
-A single-box install: one shop, printers attached to the same machine that runs the server.
+A single-box install: the printers are attached to the same machine that runs the server.
 
 The agent shares the server's network namespace so it can dial `127.0.0.1`. Plain HTTP is
 accepted only to loopback, so `http://fenpos:3000` over a Docker network would be refused. If
