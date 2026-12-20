@@ -40,6 +40,12 @@ describe("fieldsFor", () => {
 		expect(title).toEqual({ name: "title", label: "Title", required: false, kind: "text", maxLength: 64 });
 	});
 
+	it("leaves room in a shorthand's box for four of its widest values, a comma and a space between each", () => {
+		const margin = fieldsFor("qr").find((field) => field.name === "margin");
+
+		expect(margin).toMatchObject({ kind: "text", maxLength: "-240, -240, -240, -240".length });
+	});
+
 	/** Declaration order: a tag's table leads with the attribute that matters most. */
 	it("keeps the order the registry declares", () => {
 		expect(fieldsFor("chart").map((field) => field.name)).toEqual([
@@ -49,6 +55,8 @@ describe("fieldsFor", () => {
 			"title",
 			"legend",
 			"area",
+			"margin",
+			"pad",
 		]);
 	});
 
@@ -73,7 +81,12 @@ describe("fieldsFor", () => {
 			expect(
 				fields.map((field) => field.name),
 				name,
-			).toEqual(Object.keys(tag.attributes));
+			).toEqual(
+				// A side of a spacing shorthand is offered through the shorthand itself.
+				Object.entries(tag.attributes)
+					.filter(([, spec]) => spec.sideOf === undefined)
+					.map(([attribute]) => attribute),
+			);
 			for (const field of fields) {
 				expect(field.label.length, `${name} ${field.name}`).toBeGreaterThan(0);
 				kinds.add(field.kind);

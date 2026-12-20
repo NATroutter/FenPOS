@@ -1,5 +1,5 @@
 import type { ImageRaster } from "@/lib/assets/dither";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 
 /**
  * How much paper an `<image>` costs, and what the compiler has to be told to work it out.
@@ -93,10 +93,12 @@ const PERCENT = 100;
  *
  * @param widthPercent the tag's `width` attribute: the share of the paper's width to print at, 1-100
  * @param columns the device's width in printer columns
+ * @param insetDots what the image's left and right margins take off the paper, of which the width is
+ *        then a share, the way CSS sizes a block inside its margins
  * @returns the printed width in dots
  */
-export function printedWidthDots(widthPercent: number, columns: number): number {
-	return Math.max(1, Math.round((dotWidth(columns) * widthPercent) / PERCENT));
+export function printedWidthDots(widthPercent: number, columns: number, insetDots = 0): number {
+	return Math.max(1, Math.round((Math.max(0, dotWidth(columns) - insetDots) * widthPercent) / PERCENT));
 }
 
 /**
@@ -111,17 +113,23 @@ export function printedWidthDots(widthPercent: number, columns: number): number 
  * @param source the image's own pixel dimensions
  * @param widthPercent the tag's `width` attribute: the share of the paper's width to print at, 1-100
  * @param columns the device's width in printer columns
+ * @param insetDots what the image's left and right margins take off the paper
  * @returns the printed size in dots, and what it costs the line budget
  * @throws RangeError if the source has no pixels, which would make the height meaningless
  */
-export function imageGeometry(source: ImageSource, widthPercent: number, columns: number): ImageGeometry {
+export function imageGeometry(
+	source: ImageSource,
+	widthPercent: number,
+	columns: number,
+	insetDots = 0,
+): ImageGeometry {
 	if (source.width <= 0 || source.height <= 0) {
 		throw new RangeError(`An image must have pixels to be printed, not ${source.width}x${source.height}`);
 	}
 
-	const widthDots = printedWidthDots(widthPercent, columns);
+	const widthDots = printedWidthDots(widthPercent, columns, insetDots);
 	// At least one dot down as well as across, for the same reason.
 	const heightDots = Math.max(1, Math.round((source.height * widthDots) / source.width));
 
-	return { widthDots, heightDots, heightLines: Math.ceil(heightDots / LINE_HEIGHT_DOTS) };
+	return { widthDots, heightDots, heightLines: Math.ceil(heightDots / LINE_PITCH_DOTS) };
 }

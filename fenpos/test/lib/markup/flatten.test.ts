@@ -83,6 +83,7 @@ describe("flattenLine", () => {
 			kind: "IMAGE",
 			ref: "logo",
 			widthPercent: 100,
+			sourceColumn: 1,
 		});
 	});
 });

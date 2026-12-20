@@ -10,6 +10,8 @@ import type { Document, ImageSourceRef, Node, ParseOptions } from "@/lib/markup/
 import { needsRaster, splitLines } from "@/lib/markup/flatten";
 import { type ImageSource, printedWidthDots, type ResolvedImages } from "@/lib/markup/images";
 import { parseDocument, type VariableContext } from "@/lib/markup/parser";
+import { added } from "@/lib/markup/spacing";
+import { SIDES } from "@/lib/markup/tags";
 import { integerSetting } from "@/lib/settings/settings-service";
 
 /**
@@ -216,6 +218,11 @@ interface ImageUse {
 	 */
 	drawn: boolean;
 	/**
+	 * Whether a tag printing it on a line of its own trims its blank edges, which takes its dots
+	 * here for the same reason a drawn line does: the raster the agent holds is the untrimmed one.
+	 */
+	trims: boolean;
+	/**
 	 * Whether a drawn line places it at its own size, which is what a tag with no width means there.
 	 *
 	 * See `ImageSource.natural` for why a drawn image is not a share of the paper.
@@ -295,18 +302,26 @@ function collect(
 						column: node.column,
 						widths: new Set(),
 						drawn: false,
+						trims: false,
 						natural: false,
 						source: node.source,
 					};
 					references.set(node.ref, use);
 				}
 				use.drawn ||= drawn;
+				const spacing = node.spacing;
+				if (!drawn && spacing && SIDES.some((side) => (spacing[side] ?? 0) < 0)) {
+					use.trims = true;
+				}
 				if (drawn && node.widthPercent === null) {
 					// On a drawn line a tag with no width means the image's own size, not the paper's.
 					use.natural = true;
 				} else {
-					// Null means the tag carried no width, which is the whole printable width.
-					use.widths.add(printedWidthDots(node.widthPercent ?? 100, columns));
+					// Null means the tag carried no width, which is the whole printable width. On a line of
+					// its own the width is a share of what its side margins leave. On a drawn line those
+					// margins are room beside it in the row instead.
+					const inset = drawn ? 0 : added(spacing?.left) + added(spacing?.right);
+					use.widths.add(printedWidthDots(node.widthPercent ?? 100, columns, inset));
 				}
 			} else if ("children" in node) {
 				visit(node.children, drawn);
@@ -655,7 +670,7 @@ async function resolveStored(name: string, use: ImageUse, columns: number, budge
 
 	const inline = new Map<number, ImageRaster>();
 	for (const width of use.widths) {
-		if (width !== synced || use.drawn) {
+		if (width !== synced || use.drawn || use.trims) {
 			const raster = await rasterFor(name, width);
 			charge(name, raster, budget);
 			inline.set(width, raster);

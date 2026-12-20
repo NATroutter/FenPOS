@@ -1,5 +1,5 @@
 import type { Align } from "@/lib/domain/enums";
-import { LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 import type { ChartData, Series } from "@/lib/markup/document";
 import { PLAIN, type SpanStyle } from "@/lib/markup/model";
 import { type Canvas, type Pattern, patternDot } from "@/lib/raster/canvas";
@@ -113,7 +113,7 @@ interface LegendEntry {
  * @returns its height in dots
  */
 export function chartHeight(chart: ChartData): number {
-	return chart.height * LINE_HEIGHT_DOTS;
+	return chart.height * LINE_PITCH_DOTS;
 }
 
 /**

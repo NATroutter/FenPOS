@@ -1,5 +1,6 @@
 "use client";
 
+import { type BlockRoom, blockBoxStyle, placementStyle } from "@/app/(panel)/tools/paper-spacing";
 import type { SymbolSpec } from "@/lib/markup/blocks";
 
 /**
@@ -35,39 +36,42 @@ function describeSymbol(spec: SymbolSpec): string {
  * One symbol, drawn the size it will print.
  *
  * **Each side of the block is measured in the unit the paper measures that side in.** The sheet is a
- * grid of characters and its two dot scales do not agree: a column is 12 dots wide and a line is 24
- * dots tall, but on screen a character is not half as wide as a line is tall. So the block is as
- * tall as the lines the symbol was charged — a receipt that will not fit still looks like one that
- * will not fit — and as wide as the symbol's share of the paper's printable width, which is what
- * answers "does this fit across my 32 columns". Taking both from one scale would answer one of those
- * two questions wrongly.
+ * grid of characters, a column 12 dots wide and a line 30 dots of paper, and on screen those two
+ * scales differ by about 3% (a monospace character is about 0.6 of the type size, a row 1.45 of
+ * it). Small, but not nothing, so the block is as tall as the paper the symbol and its feeds really
+ * take and as wide as the symbol's share of the paper's printable width, which is what answers "does
+ * this fit across my 32 columns". Taking both from one scale would answer one of those two questions
+ * wrongly.
  *
  * The symbol keeps its own proportions inside that block, because an SVG in an `<img>` fits itself
  * to its box rather than stretching to it: a square QR code stays square and stays unambiguous to a
- * scanner. What is left over inside the block is paper the symbol does not ink — partly the two
- * scales differing, partly the rounding up to a whole line that the budget charged for.
+ * scanner. What is left over inside the block is paper the symbol does not ink.
+ *
+ * The symbol is drawn as tall as the lines it covers, below the feed before it and between the
+ * insets either side, so what is left under it is the feed after.
  */
 export function SymbolPreview({
 	spec,
 	svg,
-	heightLines,
+	inkedLines,
 	widthFraction,
 	lineHeightPx,
+	room,
 }: {
 	spec: SymbolSpec;
 	/** The symbol, already drawn by the module that measured it. */
 	svg: string;
-	/** Printed lines this symbol occupies, as the compiler charged it against the line budget. */
-	heightLines: number;
+	/** Lines the symbol itself covers, between the feeds above and below it. */
+	inkedLines: number;
 	/** Its printed width as a share of the paper's own, where 1 is the full sheet. */
 	widthFraction: number;
-	/** The preview's own line height, so the symbol occupies the rows it was charged. */
+	/** The preview's own line height, so the symbol occupies the paper it takes. */
 	lineHeightPx: number;
+	/** The paper it takes and the feeds and insets around it, drawn at the scale the symbol is. */
+	room: BlockRoom;
 }) {
 	return (
-		// `lineHeight: 0` because the symbol is an inline image and would otherwise sit on a text
-		// baseline, leaving a descender's worth of paper under every symbol that nothing prints on.
-		<div style={{ height: `${heightLines * lineHeightPx}px`, lineHeight: 0 }}>
+		<div style={blockBoxStyle(room, lineHeightPx)}>
 			{/* `display` is set rather than left alone: Tailwind's preflight makes every image a
 			    block, and a block ignores the line's alignment and sits hard against the left of
 			    the paper however the element was aligned. Inline is what lets a centred QR be
@@ -83,9 +87,10 @@ export function SymbolPreview({
 				alt={describeSymbol(spec)}
 				style={{
 					display: "inline-block",
-					height: "100%",
+					height: `${inkedLines * lineHeightPx}px`,
 					width: `${Math.min(widthFraction, 1) * 100}%`,
 					verticalAlign: "top",
+					...placementStyle(room, lineHeightPx),
 				}}
 			/>
 		</div>

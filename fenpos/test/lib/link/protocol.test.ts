@@ -698,6 +698,47 @@ describe("block directives on the wire", () => {
 	});
 });
 
+describe("the room around a block on the wire", () => {
+	const room = { feedBefore: 12, feedAfter: 0, insetLeft: 24, insetRight: 36 };
+	const blocks = [
+		{ type: "QR", content: "x", size: 6 },
+		{ type: "BARCODE", system: "CODE39", content: "AB" },
+		{ type: "PDF417", content: "x", errorLevel: 1, columns: 3 },
+		{ type: "IMAGE", source: { kind: "REF", ref: "logo", widthDots: 384 } },
+	] as const;
+
+	it("keeps the feeds and insets on every block that takes them", () => {
+		for (const block of blocks) {
+			expect(directiveSchema.parse({ ...block, ...room }), block.type).toMatchObject(room);
+		}
+	});
+
+	it("still accepts a block with none of them, as an older server sends it", () => {
+		for (const block of blocks) {
+			const parsed = directiveSchema.parse(block);
+			expect(parsed, block.type).not.toHaveProperty("feedBefore");
+			expect(parsed, block.type).not.toHaveProperty("feedAfter");
+		}
+	});
+
+	it("refuses a feed longer than a margin and a pad together", () => {
+		for (const block of blocks) {
+			expect(directiveSchema.safeParse({ ...block, feedBefore: 480 }).success, block.type).toBe(true);
+			expect(directiveSchema.safeParse({ ...block, feedBefore: 481 }).success, block.type).toBe(false);
+			expect(directiveSchema.safeParse({ ...block, feedAfter: -1 }).success, block.type).toBe(false);
+			expect(directiveSchema.safeParse({ ...block, feedAfter: 1.5 }).success, block.type).toBe(false);
+		}
+	});
+
+	it("refuses an inset wider than any raster", () => {
+		const wide = IMAGE_LIMITS.maxWidthDots + 1;
+		for (const block of blocks) {
+			expect(directiveSchema.safeParse({ ...block, insetLeft: wide }).success, block.type).toBe(false);
+			expect(directiveSchema.safeParse({ ...block, insetRight: -1 }).success, block.type).toBe(false);
+		}
+	});
+});
+
 describe("two-dimensional symbol content", () => {
 	it("refuses a QR payload outside ASCII", () => {
 		// The agent declares such a symbol's length in characters and sends it as UTF-8 bytes, so

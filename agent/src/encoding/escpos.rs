@@ -10,12 +10,30 @@ use std::fmt;
 use super::barcode;
 use super::codepage;
 use crate::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
-use crate::markup::model::{Directive, Image, Line, SpanStyle};
+use crate::markup::model::{Directive, Image, Line, Spacing, SpanStyle};
 use crate::util::utf16;
 
 const ESC: u8 = 0x1B;
 const GS: u8 = 0x1D;
 const LF: u8 = 0x0A;
+
+/// Dots the paper advances for one printed line: the 24-dot glyph cell and the spacing below it.
+///
+/// Sent with `ESC 3` in every style preamble rather than left to the printer's default, which
+/// differs between models. Every raster and barcode is fed on to the next multiple of it, unless
+/// the job states the feed after it instead, so a
+/// block takes whole lines of paper the way the server charges it and the preview draws it. The
+/// server states the same figure as `LINE_PITCH_DOTS` in `fenpos/lib/markup/blocks.ts`.
+///
+/// `ESC 3` and `ESC J` count in the printer's vertical motion unit, and 30 assumes that unit is
+/// one dot, as it is on 203 dpi printers.
+pub const LINE_PITCH_DOTS: u8 = 30;
+
+/// Dots one column of font A takes across, which is what the job's column count is laid out in.
+pub const DOTS_PER_COLUMN: u8 = 12;
+
+/// Height of every barcode, set with `GS h` before it prints.
+const BARCODE_HEIGHT_DOTS: u8 = 100;
 
 /// Code 128 code set B, the full printable ASCII range, named in front of every payload.
 const CODE128_SET_B: &str = "{B";
@@ -146,12 +164,16 @@ impl Renderer {
         align: Align,
     ) -> Result<(), SymbolEncodingError> {
         match directive {
+            // Function B, `GS V 65 0` or `GS V 66 0`. The blade sits a few lines above the print
+            // head, so a cut where the paper stands would leave the last printed lines below it
+            // for the next receipt. Function B feeds them past the blade first, which makes a feed
+            // written before the cut the blank paper under the receipt's last line.
             Directive::Cut(mode) => {
                 let m = match mode {
-                    CutMode::Full => 0x30,
-                    CutMode::Partial => 0x31,
+                    CutMode::Full => 0x41,
+                    CutMode::Partial => 0x42,
                 };
-                self.out.extend_from_slice(&[GS, 0x56, m]);
+                self.out.extend_from_slice(&[GS, 0x56, m, 0x00]);
             }
             Directive::Feed(lines) => {
                 debug_assert!(*lines >= 1, "Directive::feed refuses a feed of no lines");
@@ -171,24 +193,40 @@ impl Renderer {
             // Each symbol and the raster write their own justification and leave the printer
             // in a state the cached style no longer describes. Forgetting it costs one
             // preamble on the next span, keeping it would print that span in the wrong style.
-            Directive::Qr { content, size } => {
-                self.qr(content, *size, align)?;
+            Directive::Qr {
+                content,
+                size,
+                spacing,
+            } => {
+                self.spaced(spacing, None, |renderer| renderer.qr(content, *size, align))?;
                 self.active = None;
             }
-            Directive::Barcode { system, content } => {
-                self.barcode(*system, content, align)?;
+            Directive::Barcode {
+                system,
+                content,
+                spacing,
+            } => {
+                self.spaced(spacing, Some(u32::from(BARCODE_HEIGHT_DOTS)), |renderer| {
+                    renderer.barcode(*system, content, align)
+                })?;
                 self.active = None;
             }
             Directive::Pdf417 {
                 content,
                 error_level,
                 columns,
+                spacing,
             } => {
-                self.pdf417(content, *error_level, *columns, align)?;
+                self.spaced(spacing, None, |renderer| {
+                    renderer.pdf417(content, *error_level, *columns, align)
+                })?;
                 self.active = None;
             }
-            Directive::Image(image) => {
-                self.image(image, align);
+            Directive::Image { image, spacing } => {
+                self.spaced(spacing, Some(u32::from(image.height_dots())), |renderer| {
+                    renderer.image(image, align);
+                    Ok(())
+                })?;
                 self.active = None;
             }
             // The pulse is electrical and touches no style, so the cached style still holds.
@@ -202,7 +240,65 @@ impl Renderer {
         Ok(())
     }
 
+    /// Prints a block with the room the job asked for around it.
+    ///
+    /// The feed before it and the narrowed print area go out first, then the block, then the
+    /// feed after it, then the whole print area again. `rounded` is the height of a block that
+    /// is fed on to the next whole line when the job states no feed after it, counted from the
+    /// top of the feed before it so the block and its room together end on a line.
+    ///
+    /// The print area is narrowed with `GS L` and `GS W` rather than by moving the block,
+    /// because the printer lays a QR code, a PDF417, a barcode and a raster out itself. Both
+    /// commands and the `ESC a` justification that follows them act on all four alike, on every
+    /// ESC/POS printer that has a print area to set. `GS W` is put back as `FF FF`, which the
+    /// printer clamps to its whole printable area: that is its own default, and it holds on a
+    /// printer wider than the columns the job was laid out for.
+    fn spaced(
+        &mut self,
+        spacing: &Spacing,
+        rounded: Option<u32>,
+        print: impl FnOnce(&mut Renderer) -> Result<(), SymbolEncodingError>,
+    ) -> Result<(), SymbolEncodingError> {
+        self.advance(u32::from(spacing.before));
+        if spacing.insets() {
+            let paper = u32::from(self.columns) * u32::from(DOTS_PER_COLUMN);
+            let [ll, lh] = spacing.left.to_le_bytes();
+            // A dot at the least, so an inset wider than the paper still leaves an area to print.
+            let width = paper
+                .saturating_sub(u32::from(spacing.left) + u32::from(spacing.right))
+                .clamp(1, u32::from(u16::MAX)) as u16;
+            let [wl, wh] = width.to_le_bytes();
+            self.out
+                .extend_from_slice(&[GS, 0x4C, ll, lh, GS, 0x57, wl, wh]);
+        }
+        print(self)?;
+        match (spacing.after, rounded) {
+            (Some(after), _) => self.advance(u32::from(after)),
+            (None, Some(height)) => self.finish_line(u32::from(spacing.before) + height),
+            (None, None) => {}
+        }
+        if spacing.insets() {
+            self.out
+                .extend_from_slice(&[GS, 0x4C, 0x00, 0x00, GS, 0x57, 0xFF, 0xFF]);
+        }
+        Ok(())
+    }
+
+    /// Feeds `dots` without printing, as many `ESC J` as it takes since each carries one byte.
+    fn advance(&mut self, dots: u32) {
+        let mut rest = dots;
+        while rest > 0 {
+            let step = rest.min(255);
+            self.out.extend_from_slice(&[ESC, 0x4A, step as u8]);
+            rest -= step;
+        }
+    }
+
     /// QR model 1, error correction M.
+    ///
+    /// Not fed on to a whole line the way a barcode is: the symbol's height follows from the
+    /// version the printer picks for the data, which this side never learns. The same holds for
+    /// PDF417, whose row count the printer chooses.
     fn qr(&mut self, content: &str, size: u8, align: Align) -> Result<(), SymbolEncodingError> {
         const WHAT: &str = "QR code";
         if !(1..=16).contains(&size) {
@@ -312,7 +408,7 @@ impl Renderer {
         self.out.extend_from_slice(&[
             GS,
             0x68,
-            100,
+            BARCODE_HEIGHT_DOTS,
             GS,
             0x77,
             2,
@@ -337,6 +433,17 @@ impl Renderer {
             self.out.push(0x00);
         }
         Ok(())
+    }
+
+    /// Feeds the paper from the bottom of a block `height` dots tall to the next whole line.
+    ///
+    /// A raster or a barcode advances the paper by exactly its own height, with no line spacing
+    /// after it. Without this the line after it would start straight under its last dot row, on
+    /// paper the server and the preview count as part of the block. `ESC J` feeds without
+    /// printing, and nothing is sent when the block already ends on a whole line.
+    fn finish_line(&mut self, height: u32) {
+        let pitch = u32::from(LINE_PITCH_DOTS);
+        self.advance((pitch - height % pitch) % pitch);
     }
 
     /// `GS v 0` in normal density with the dots as they arrived, except for padding.
@@ -367,9 +474,9 @@ impl Renderer {
     }
 }
 
-/// The 20-byte style preamble: font, emphasis, size, underline, justification, default line
-/// spacing and reverse printing, in the order the golden fixtures pin.
-fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
+/// The 21-byte style preamble: font, emphasis, size, underline, justification, line pitch and
+/// reverse printing, in the order the golden fixtures pin.
+fn preamble(style: SpanStyle, align: Align) -> [u8; 21] {
     let font = match style.font() {
         Font::A => 0x30,
         Font::B => 0x31,
@@ -392,7 +499,8 @@ fn preamble(style: SpanStyle, align: Align) -> [u8; 20] {
         0x61,
         justification(align),
         ESC,
-        0x32,
+        0x33,
+        LINE_PITCH_DOTS,
         GS,
         0x42,
         style.invert() as u8,

@@ -44,6 +44,11 @@ pub enum AttributeSpec {
     Text { max_length: usize, required: bool },
     /// Exactly one character, counted in code points.
     Char { required: bool },
+    /// One to four whole numbers within bounds, separated by commas, read the way CSS reads
+    /// `margin`: one sets every side, two set the top and bottom then the left and right, three set
+    /// the top, the left and right, then the bottom, and four go round from the top. Kept as all four,
+    /// top first, as `t,r,b,l`.
+    Sides { min: i32, max: i32, required: bool },
 }
 
 impl AttributeSpec {
@@ -73,12 +78,21 @@ impl AttributeSpec {
         AttributeSpec::Char { required: false }
     }
 
+    pub fn sides(min: i32, max: i32) -> Self {
+        AttributeSpec::Sides {
+            min,
+            max,
+            required: false,
+        }
+    }
+
     /// Whether the tag means nothing without this attribute, so leaving it off is refused.
     pub fn required(&self) -> bool {
         match self {
             AttributeSpec::Integer { required, .. }
             | AttributeSpec::Enum { required, .. }
             | AttributeSpec::Text { required, .. }
+            | AttributeSpec::Sides { required, .. }
             | AttributeSpec::Char { required } => *required,
         }
     }
@@ -89,6 +103,7 @@ impl AttributeSpec {
             AttributeSpec::Integer { required, .. }
             | AttributeSpec::Enum { required, .. }
             | AttributeSpec::Text { required, .. }
+            | AttributeSpec::Sides { required, .. }
             | AttributeSpec::Char { required } => *required = true,
         }
         self
@@ -252,7 +267,55 @@ fn coerce(
             }
             Ok(Some(AttributeValue::Text(value.to_string())))
         }
+        AttributeSpec::Sides { min, max, .. } => {
+            let expected = format!(
+                "1 to 4 whole numbers from {} to {}, separated by commas",
+                min, max
+            );
+            let values = read_sides(value, *min, *max)
+                .ok_or_else(|| refuse(tag, attribute, line, &expected))?;
+            let [top, right, bottom, left] = expand_sides(&values);
+            Ok(Some(AttributeValue::Text(format!(
+                "{top},{right},{bottom},{left}"
+            ))))
+        }
     }
+}
+
+/// One to four whole numbers within bounds, a comma between each and any spaces after it, or
+/// nothing when the value is not that.
+fn read_sides(value: &str, min: i32, max: i32) -> Option<Vec<i32>> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let mut values = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
+        // Spaces are allowed after a comma only, so never before the first number or after any.
+        let number = if index == 0 {
+            *part
+        } else {
+            part.trim_start_matches(' ')
+        };
+        let digits = number.strip_prefix('-').unwrap_or(number);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        match number.parse::<i32>() {
+            Ok(parsed) if parsed >= min && parsed <= max => values.push(parsed),
+            _ => return None,
+        }
+    }
+    Some(values)
+}
+
+/// The four sides one to four values set, top, right, bottom and left, in the order CSS gives them.
+pub fn expand_sides(values: &[i32]) -> [i32; 4] {
+    let top = values[0];
+    let right = values.get(1).copied().unwrap_or(top);
+    let bottom = values.get(2).copied().unwrap_or(top);
+    let left = values.get(3).copied().unwrap_or(right);
+    [top, right, bottom, left]
 }
 
 fn refuse(tag: &str, attribute: &RawAttribute, line: usize, expected: &str) -> MarkupError {

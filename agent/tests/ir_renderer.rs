@@ -13,7 +13,7 @@ use fenpos_agent::device::settings::Device;
 use fenpos_agent::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
 use fenpos_agent::link::ProtocolError;
 use fenpos_agent::link::frames::{
-    AssetRaster, ImageSource, WireDirective, WireJob, WireLine, WireSpan,
+    AssetRaster, ImageSource, WireDirective, WireJob, WireLine, WireSpacing, WireSpan,
 };
 use fenpos_agent::link::ir;
 use fenpos_agent::print::CompiledJob;
@@ -81,16 +81,20 @@ fn span(text: &str) -> WireSpan {
 }
 
 fn stored(name: &str, width_dots: u32) -> WireDirective {
-    WireDirective::Image(ImageSource::Ref {
-        name: name.to_string(),
-        width_dots,
-    })
+    WireDirective::Image {
+        source: ImageSource::Ref {
+            name: name.to_string(),
+            width_dots,
+        },
+        spacing: WireSpacing::DEFAULT,
+    }
 }
 
 fn barcode(system: BarcodeSystem, content: &str) -> WireDirective {
     WireDirective::Barcode {
         system,
         content: content.to_string(),
+        spacing: WireSpacing::DEFAULT,
     }
 }
 
@@ -187,6 +191,7 @@ fn renders_a_qr_code() {
     let job = rendered(vec![directive_line(vec![WireDirective::Qr {
         content: "https://fenpos.test".to_string(),
         size: 6,
+        spacing: WireSpacing::DEFAULT,
     }])]);
 
     assert!(contains(&job.payload, &[0x1D, b'(', b'k']));
@@ -200,6 +205,7 @@ fn sends_the_qr_module_size_it_was_given() {
         let job = rendered(vec![directive_line(vec![WireDirective::Qr {
             content: "x".to_string(),
             size,
+            spacing: WireSpacing::DEFAULT,
         }])]);
 
         assert!(
@@ -216,6 +222,7 @@ fn sends_the_pdf417_error_level_it_was_given() {
             content: "x".to_string(),
             error_level: level,
             columns: 5,
+            spacing: WireSpacing::DEFAULT,
         }])]);
 
         assert!(
@@ -286,6 +293,7 @@ fn sends_the_pdf417_column_count_it_was_given() {
             content: "ORDER-42".to_string(),
             error_level: 3,
             columns,
+            spacing: WireSpacing::DEFAULT,
         }])]);
 
         assert!(
@@ -304,6 +312,7 @@ fn renders_pdf417() {
         content: "ORDER-42".to_string(),
         error_level: 3,
         columns: 5,
+        spacing: WireSpacing::DEFAULT,
     }])]);
 
     assert!(contains(&job.payload, b"ORDER-42"));
@@ -349,6 +358,7 @@ fn refuses_a_qr_module_size_a_printer_does_not_accept() {
     let error = refused(vec![directive_line(vec![WireDirective::Qr {
         content: "x".to_string(),
         size: 17,
+        spacing: WireSpacing::DEFAULT,
     }])]);
 
     assert_eq!(error.message(), "QR module size must be 1..16, got 17");
@@ -393,13 +403,77 @@ fn prints_the_dots_synced_for_a_stored_image() {
     assert!(contains(&job.payload, &LOGO_COMMAND));
 }
 
+/// A job from a server that sends no spacing prints a stored image as before: its dots, then
+/// the feed to the next whole line.
+#[test]
+fn feeds_an_unspaced_image_on_to_the_next_whole_line() {
+    let job = rendered(vec![directive_line(vec![stored("logo", 16)])]);
+
+    assert!(
+        job.payload
+            .ends_with(&[&LOGO_COMMAND[..], &[0x1B, 0x4A, 28]].concat())
+    );
+}
+
+#[test]
+fn carries_the_spacing_a_job_asks_for_onto_every_block() {
+    let spacing = WireSpacing {
+        before: 7,
+        after: Some(9),
+        left: 12,
+        right: 0,
+    };
+    let job = rendered(vec![directive_line(vec![
+        WireDirective::Image {
+            source: ImageSource::Ref {
+                name: "logo".to_string(),
+                width_dots: 16,
+            },
+            spacing,
+        },
+        WireDirective::Qr {
+            content: "x".to_string(),
+            size: 3,
+            spacing,
+        },
+        WireDirective::Barcode {
+            system: BarcodeSystem::Code39,
+            content: "AB".to_string(),
+            spacing,
+        },
+        WireDirective::Pdf417 {
+            content: "x".to_string(),
+            error_level: 1,
+            columns: 2,
+            spacing,
+        },
+    ])]);
+
+    let before = [0x1B, 0x4A, 7];
+    let after = [0x1B, 0x4A, 9];
+    // 32 columns are 384 dots: 384 - 12 = 372 = 0x0174.
+    let narrow = [0x1D, 0x4C, 12, 0x00, 0x1D, 0x57, 0x74, 0x01];
+    let count = |needle: &[u8]| {
+        job.payload
+            .windows(needle.len())
+            .filter(|w| *w == needle)
+            .count()
+    };
+    assert_eq!(4, count(&before));
+    assert_eq!(4, count(&after));
+    assert_eq!(4, count(&narrow));
+}
+
 #[test]
 fn prints_the_dots_a_job_carries_for_itself() {
-    let inline = WireDirective::Image(ImageSource::Inline {
-        width_dots: 16,
-        height_dots: 2,
-        data: Arc::from(&LOGO_DOTS[..]),
-    });
+    let inline = WireDirective::Image {
+        source: ImageSource::Inline {
+            width_dots: 16,
+            height_dots: 2,
+            data: Arc::from(&LOGO_DOTS[..]),
+        },
+        spacing: WireSpacing::DEFAULT,
+    };
 
     let job = ir::render(
         &job(vec![directive_line(vec![inline])]),
@@ -413,11 +487,14 @@ fn prints_the_dots_a_job_carries_for_itself() {
 
 #[test]
 fn refuses_an_inline_image_whose_dots_do_not_fill_its_rectangle() {
-    let inline = WireDirective::Image(ImageSource::Inline {
-        width_dots: 16,
-        height_dots: 3,
-        data: Arc::from(&LOGO_DOTS[..]),
-    });
+    let inline = WireDirective::Image {
+        source: ImageSource::Inline {
+            width_dots: 16,
+            height_dots: 3,
+            data: Arc::from(&LOGO_DOTS[..]),
+        },
+        spacing: WireSpacing::DEFAULT,
+    };
 
     let error = refused(vec![directive_line(vec![inline])]);
 

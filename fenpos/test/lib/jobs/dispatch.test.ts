@@ -15,7 +15,7 @@ import {
 	serialiseServerFrame,
 } from "@/lib/link/protocol";
 import { type AgentLink, registerLink, unregisterLink } from "@/lib/link/registry";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 import { resolveImages } from "@/lib/markup/resolve-images";
 import { advanceOf, typefaceFor } from "@/lib/raster/fonts";
 import { setSetting } from "@/lib/settings/settings-service";
@@ -174,7 +174,7 @@ describe("submitJob", () => {
 
 		const charsPerLine = rowsPerLine * charsPerRow;
 		const heightDotsPerLine = rowsPerLine * typeface.cellHeight;
-		const heightLinesPerLine = Math.ceil(heightDotsPerLine / LINE_HEIGHT_DOTS);
+		const heightLinesPerLine = Math.ceil(heightDotsPerLine / LINE_PITCH_DOTS);
 		const rawBytesPerLine = rowBytes * heightDotsPerLine;
 
 		// Enough lines that the base64 they carry clears MAX_FRAME_BYTES, with one whole line of

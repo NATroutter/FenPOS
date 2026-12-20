@@ -85,6 +85,161 @@ describe("renderRasterLine", () => {
 	});
 });
 
+/** The first and last inked column and row of a raster, or null for a blank one. */
+function inkBounds(raster: ReturnType<typeof renderRasterLine>) {
+	const canvas = new Canvas(raster.widthDots, raster.heightDots);
+	canvas.blit(raster, 0, 0);
+	let left = Number.POSITIVE_INFINITY;
+	let right = -1;
+	let top = Number.POSITIVE_INFINITY;
+	let bottom = -1;
+	for (let y = 0; y < raster.heightDots; y++) {
+		for (let x = 0; x < raster.widthDots; x++) {
+			if (canvas.get(x, y)) {
+				left = Math.min(left, x);
+				right = Math.max(right, x);
+				top = Math.min(top, y);
+				bottom = Math.max(bottom, y);
+			}
+		}
+	}
+	return right < 0 ? null : { left, right, top, bottom };
+}
+
+/** Lays one document out as a drawn line. */
+const drawn = (markup: string) => renderRasterLine(parseDocument(markup).nodes, context);
+
+describe("the room around a drawn element", () => {
+	it("moves a block right by its left margin, and narrows it by both", () => {
+		const plain = inkBounds(drawn("<bar value=100>"));
+		const moved = inkBounds(drawn("<bar value=100 margin-left=24 margin-right=36>"));
+
+		expect(plain?.left).toBe(0);
+		expect(moved?.left).toBe(24);
+		expect(moved?.right).toBe(383 - 36);
+	});
+
+	it("reads the shorthand in CSS order and lets a longhand beat it, written either side", () => {
+		const shorthand = inkBounds(drawn('<bar value=100 margin="0, 36, 0, 24">'));
+		const before = inkBounds(drawn("<bar value=100 margin-left=12 margin=0,36,0,24>"));
+		const after = inkBounds(drawn("<bar value=100 margin=0,36,0,24 margin-left=12>"));
+
+		expect(shorthand).toMatchObject({ left: 24, right: 383 - 36 });
+		expect(before?.left).toBe(12);
+		expect(after?.left).toBe(12);
+	});
+
+	it("centres a block inside the width its margins leave, not inside the paper", () => {
+		const box = (margin: string) => inkBounds(drawn(`<align to=center><box width=50 ${margin}>\nA\n</box></align>`));
+		const centred = box("");
+		const shifted = box("margin-left=96");
+
+		// Half of the 384 dots is a 192-dot box centred at 96. With 96 dots taken off the left, its
+		// width is half of the 288 that are left and it is centred in them: 96 + (288 - 144) / 2.
+		expect(centred?.left).toBe(96);
+		expect(shifted?.left).toBe(96 + 72);
+	});
+
+	it("puts room beside an inline image as a gap in its row", () => {
+		const plain = inkBounds(drawn("<image>icon</image>x"));
+		const spaced = inkBounds(drawn("<image margin-left=30>icon</image>x"));
+
+		expect(plain?.left).toBe(0);
+		expect(spaced?.left).toBe(30);
+	});
+
+	it("never trims ink with a negative inline margin", () => {
+		const a = inkBounds(drawn("<text font=mono size=24>ab</text><image>icon</image>"));
+		const pulled = inkBounds(drawn("<text font=mono size=24>ab</text><image margin-left=-240>icon</image>"));
+
+		// The stamp's outline is ink on its very first column, so nothing of it can be taken away.
+		expect(pulled?.right).toBe(a?.right);
+	});
+
+	it("pads a box inside its border in dots, side by side", () => {
+		const even = drawn("<box pad=12>\nA\n</box>");
+		const uneven = drawn("<box pad=0,0,30,0>\nA\n</box>");
+
+		expect(even.heightDots).toBe(24 + 2 * (1 + 12));
+		expect(uneven.heightDots).toBe(24 + 2 + 30);
+	});
+
+	it("draws the room above and below an element nested in a block, and ignores a negative one", () => {
+		const plain = drawn("<box>\n<bar value=100>\n</box>");
+		const roomy = drawn("<box>\n<bar value=100 margin=12,0>\n</box>");
+		const negative = drawn("<box>\n<bar value=100 margin=-12,0>\n</box>");
+
+		expect(roomy.heightDots).toBe(plain.heightDots + 24);
+		expect(negative.heightDots).toBe(plain.heightDots);
+	});
+
+	it("moves text in the printer's own font inside a block by its margin", () => {
+		const plain = inkBounds(drawn("<box border=none pad=0>\n<text font=a>A</text>\n</box>"));
+		const moved = inkBounds(drawn("<box border=none pad=0>\n<text font=a margin-left=24>A</text>\n</box>"));
+
+		expect(moved?.left).toBe((plain?.left ?? 0) + 24);
+	});
+
+	it("puts the top of text spanning lines in a block above its first row and the bottom below its last", () => {
+		const plain = drawn("<box border=none pad=0>\n<text font=a>A\nB</text>\n</box>");
+		const roomy = drawn("<box border=none pad=0>\n<text font=a margin=12,0,18>A\nB</text>\n</box>");
+
+		expect(roomy.heightDots).toBe(plain.heightDots + 12 + 18);
+		expect(drawn("<box border=none pad=0>\n<text font=a margin=12,0,18>\nA\nB\n</text>\n</box>").heightDots).toBe(
+			roomy.heightDots,
+		);
+	});
+
+	it("moves every line of text spanning lines in a block by its left margin, as a block's margin does", () => {
+		const leftInk = (raster: ReturnType<typeof drawn>, top: number, bottom: number) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 0; x < raster.widthDots; x++) {
+				for (let y = top; y < bottom; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		const plain = drawn("<box border=none pad=0>\n<text font=a>A\nA</text>\n</box>");
+		const moved = drawn("<box border=none pad=0>\n<text font=a margin-left=24>A\nA</text>\n</box>");
+
+		expect(moved.heightDots).toBe(plain.heightDots);
+		expect(leftInk(moved, 0, 24)).toBe(leftInk(plain, 0, 24) + 24);
+		expect(leftInk(moved, 24, 48)).toBe(leftInk(plain, 24, 48) + 24);
+	});
+
+	it("never opens a row with the room after an element, and drops what does not fit at the edge", () => {
+		// 30 columns and a 21-dot checkbox fill 381 of the 384 dots, so its 30 dots of room do not fit.
+		expect(drawn(`${"x".repeat(30)}<check margin-right=30>`).heightDots).toBe(24);
+	});
+
+	it("carries the room before an element onto the row the element wraps to", () => {
+		const leftInk = (raster: ReturnType<typeof drawn>) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 0; x < raster.widthDots; x++) {
+				for (let y = 24; y < raster.heightDots; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		// 31 columns leave 12 dots, room for the 6 before the checkbox but not for the checkbox itself.
+		const plain = drawn(`${"x".repeat(31)}<check>`);
+		const spaced = drawn(`${"x".repeat(31)}<check margin-left=6>`);
+
+		expect(spaced.heightDots).toBe(48);
+		expect(leftInk(spaced)).toBe(leftInk(plain) + 6);
+	});
+
+	it("adds a pad to a margin on an element with no border", () => {
+		const both = inkBounds(drawn("<bar value=100 margin-left=12 pad-left=12>"));
+
+		expect(both?.left).toBe(24);
+	});
+});
+
 describe("BoxNode", () => {
 	it("frames its content with a single border and half-cell padding", () => {
 		const raster = renderRasterLine(parseDocument("<box>\nHello\n</box>").nodes, context);
@@ -100,7 +255,7 @@ describe("BoxNode", () => {
 			"box-double-half",
 		);
 		expectRasterToMatchGolden(
-			renderRasterLine(parseDocument("<box border=thick pad=2>\nA\n</box>").nodes, context),
+			renderRasterLine(parseDocument("<box border=thick pad=12>\nA\n</box>").nodes, context),
 			"box-thick",
 		);
 	});
@@ -139,6 +294,26 @@ function thrownBy(call: () => unknown): unknown {
 }
 
 describe("TableNode", () => {
+	it("insets every cell by its pad in dots, side by side, and by 6 when it is left off", () => {
+		const table = (pad: string) => drawn(`<table ${pad}>\n<row><cell>A</cell></row>\n</table>`);
+
+		expect(table("").heightDots).toBe(24 + 2 + 2 * 6);
+		expect(table("pad=0").heightDots).toBe(24 + 2);
+		expect(table("pad=0,0,30,0").heightDots).toBe(24 + 2 + 30);
+		// The first ink right of the table's left border, on the rows between its top and bottom ones.
+		const textLeft = (raster: ReturnType<typeof drawn>) => {
+			const canvas = new Canvas(raster.widthDots, raster.heightDots);
+			canvas.blit(raster, 0, 0);
+			for (let x = 1; x < raster.widthDots; x++) {
+				for (let y = 1; y < raster.heightDots - 1; y++) {
+					if (canvas.get(x, y)) return x;
+				}
+			}
+			return -1;
+		};
+		expect(textLeft(table("pad=0 pad-left=40"))).toBe(textLeft(table("pad=0")) + 40);
+	});
+
 	it("draws a grid with equal columns", () => {
 		const raster = renderRasterLine(
 			parseDocument(

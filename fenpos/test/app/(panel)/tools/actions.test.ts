@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rasterToPngDataUrl } from "@/lib/assets/preview";
 import { prisma } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { dotWidth, LINE_HEIGHT_DOTS, type SymbolSpec, symbolGeometry, symbolSvg } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolGeometry, symbolSvg } from "@/lib/markup/blocks";
 import { imageGeometry, printedWidthDots } from "@/lib/markup/images";
 
 /**
@@ -56,6 +56,12 @@ const { createVariable } = await import("@/lib/variables/variable-service");
 
 const QR_CONTENT = "https://cafe.example/o/123";
 
+/** Where a PNG's IHDR chunk keeps the image's height: after the signature, chunk header and width. */
+const PNG_HEIGHT_OFFSET = 20;
+
+/** A block printed with no room around it. */
+const UNPLACED = { feedBeforeLines: 0, insetLeftFraction: 0, insetRightFraction: 0 };
+
 /** The width of the printer these previews are compiled against. */
 const COLUMNS = 32;
 
@@ -87,7 +93,11 @@ function drawn(spec: SymbolSpec) {
 		spec,
 		svg: symbolSvg(spec),
 		heightLines: geometry.heightLines,
+		inkedLines: geometry.heightDots / LINE_PITCH_DOTS,
 		widthFraction: geometry.widthDots / dotWidth(COLUMNS),
+		...UNPLACED,
+		// A barcode is fed on to the next whole line when nothing sets its bottom, and the other two are not.
+		paperLines: spec.kind === "BARCODE" ? geometry.heightLines : geometry.heightDots / LINE_PITCH_DOTS,
 	};
 }
 
@@ -109,9 +119,11 @@ async function dithered(widthPercent: number, columns: number) {
 		kind: "IMAGE",
 		ref: ASSET,
 		png: await rasterToPngDataUrl(raster),
-		heightLines: Math.ceil(raster.heightDots / LINE_HEIGHT_DOTS),
-		inkedLines: raster.heightDots / LINE_HEIGHT_DOTS,
+		heightLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS),
+		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
 		widthFraction: raster.widthDots / dotWidth(columns),
+		...UNPLACED,
+		paperLines: Math.ceil(raster.heightDots / LINE_PITCH_DOTS),
 	};
 }
 
@@ -224,6 +236,49 @@ describe("preview", () => {
 		expect(result.lines?.[0].blocks).toEqual([]);
 	});
 
+	it("counts the blank lines a feed leaves, so the sheet can draw each of them", async () => {
+		const result = await preview(deviceId, "Total<feed lines=3>\n<cut>");
+
+		expect(result.lines?.[0].feedLines).toBe(3);
+		expect(result.lines?.[0].marker).toBe("feed 3");
+		expect(result.lines?.[1].feedLines).toBe(0);
+	});
+
+	it("places a symbol below the room above it and beside the room either side", async () => {
+		const spec = { kind: "QR", content: QR_CONTENT, size: 6 } as const;
+		const result = await preview(deviceId, `<qr margin=15,48>${QR_CONTENT}</qr>`);
+
+		const geometry = symbolGeometry(spec);
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({
+			feedBeforeLines: 0.5,
+			insetLeftFraction: 48 / dotWidth(COLUMNS),
+			insetRightFraction: 48 / dotWidth(COLUMNS),
+			heightLines: Math.ceil((15 + geometry.heightDots + 15) / LINE_PITCH_DOTS),
+			paperLines: (15 + geometry.heightDots + 15) / LINE_PITCH_DOTS,
+		});
+	});
+
+	it("sizes an image's block to the paper it really takes when its bottom is set off a whole line", async () => {
+		const raster = await rasterFor(ASSET, printedWidthDots(100, COLUMNS));
+		const result = await preview(deviceId, `<image margin-top=10 margin-bottom=0>${ASSET}</image>`);
+
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({
+			kind: "IMAGE",
+			heightLines: Math.ceil((10 + raster.heightDots) / LINE_PITCH_DOTS),
+			paperLines: (10 + raster.heightDots) / LINE_PITCH_DOTS,
+		});
+		expect((10 + raster.heightDots) % LINE_PITCH_DOTS).not.toBe(0);
+	});
+
+	it("places a drawn line below the feed its elements ask for", async () => {
+		const result = await preview(deviceId, `<text font=${FONT_ASSET} size=24 margin-top=30>Hi</text>`);
+
+		expect(result.errors).toEqual([]);
+		expect(result.lines?.[0].blocks[0]).toMatchObject({ kind: "RASTER", feedBeforeLines: 1 });
+	});
+
 	it("leaves a line of text with neither a symbol nor a marker", async () => {
 		const result = await preview(deviceId, "Coffee 2.50");
 
@@ -256,12 +311,15 @@ describe("preview", () => {
 
 		expect(half.errors).toEqual([]);
 		expect(half.lines?.[0].blocks).toEqual([await dithered(50, COLUMNS)]);
-		// 128x40 at half of 384 dots is 192x60 — two and a half lines of dots, charged as three.
-		// Both figures travel: the block occupies the paper it was charged, and the picture inside
-		// it covers only the dots it really inks. Drawn at the charged height it would be a fifth
-		// taller than it prints.
+		// 128x40 at half of 384 dots is 192x60, two whole lines of 30 dots.
 		expect(half.lines?.[0].blocks[0].widthFraction).toBe(0.5);
-		expect(half.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 2.5, heightLines: 3 });
+		expect(half.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 2, heightLines: 2 });
+
+		// At a third it is 127x40, a line and a third of dots, charged as two. Both figures travel:
+		// the block occupies the paper it was charged, and the picture inside it covers only the dots
+		// it really inks. Drawn at the charged height it would be half again taller than it prints.
+		const third = await preview(deviceId, `<image width=33>${ASSET}</image>`);
+		expect(third.lines?.[0].blocks[0]).toMatchObject({ inkedLines: 40 / 30, heightLines: 2 });
 	});
 
 	it("dithers an image again for the paper it is being previewed on", async () => {
@@ -299,6 +357,11 @@ describe("preview", () => {
 		// which is never more than that — the same relationship an image's own block carries.
 		expect(block.inkedLines).toBeGreaterThan(0);
 		expect(block.inkedLines).toBeLessThanOrEqual(block.heightLines);
+		// Measured in lines of paper: the PNG is one pixel per dot, so its height over the pitch is
+		// the share of the block the dots cover, and the rest of the block is the feed the agent adds.
+		const heightDots = Buffer.from(block.png.split(",")[1], "base64").readUInt32BE(PNG_HEIGHT_OFFSET);
+		expect(block.inkedLines).toBe(heightDots / LINE_PITCH_DOTS);
+		expect(block.heightLines).toBe(Math.ceil(heightDots / LINE_PITCH_DOTS));
 	});
 
 	it("fetches a URL image through the guarded fetch, and shows what came back", async () => {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { MarkupError } from "@/lib/markup/errors";
+import { flattenLine, needsRaster, splitLines } from "@/lib/markup/flatten";
 import { parseDocument } from "@/lib/markup/parser";
 import { TAGS } from "@/lib/markup/tags";
 
@@ -32,14 +33,20 @@ const CASES: ParityCase[] = JSON.parse(readFileSync("../agent/src/test/resources
 
 describe("markup parity cases on the server", () => {
 	it("reads the shared cases", () => {
-		expect(CASES.length).toBe(112);
+		expect(CASES.length).toBe(137);
 	});
 
 	for (const parity of CASES) {
 		it(parity.name, () => {
 			let thrown: unknown = null;
 			try {
-				parseDocument(parity.markup);
+				// Every line the printer prints as characters is flattened too, as the agent's parser does
+				// with every line it reads: a refusal that needs the whole line is raised there.
+				for (const top of splitLines(parseDocument(parity.markup).nodes)) {
+					if (!needsRaster(top.nodes)) {
+						flattenLine(top.nodes);
+					}
+				}
 			} catch (error) {
 				thrown = error;
 			}

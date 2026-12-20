@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { IMAGE_LIMITS, JOB_LIMITS, MAX_FRAME_BYTES, MAX_OUTSTANDING_JOBS, WIRE_LIMITS } from "@/lib/link/protocol";
+import { BARCODE_HEIGHT_DOTS, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 
 /**
  * The agent restates every bound on this protocol, because a receiver that trusts the sender's
@@ -39,7 +40,7 @@ function agentBound(name: string, file: string = CODEC): number {
 	const source = readFileSync(file, "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\/\/.*$/gm, "");
-	const declaration = source.match(new RegExp(`const ${name}: (?:usize|u32|i32|u64)\\s*=\\s*([^;]+);`));
+	const declaration = source.match(new RegExp(`const ${name}: (?:usize|u8|u16|u32|i32|u64)\\s*=\\s*([^;]+);`));
 	if (!declaration) {
 		throw new Error(`${name} is not declared in ${file}, or its declaration changed shape`);
 	}
@@ -92,7 +93,27 @@ describe("the agent's bounds match this protocol", () => {
 		["MAX_BARCODE_CHARS", WIRE_LIMITS.maxBarcodeChars],
 		["MAX_CODE128_CHARS", WIRE_LIMITS.maxBarcodeChars - WIRE_LIMITS.code128SelectorChars],
 		["MAX_REPORTED_OUTSTANDING", MAX_OUTSTANDING_JOBS],
+		["MAX_FEED_DOTS", WIRE_LIMITS.maxFeedDots],
 	])("%s", (name, expected) => {
 		expect(agentBound(name)).toBe(expected);
+	});
+});
+
+/** The agent's ESC/POS renderer, which sets the line pitch and feeds blocks on to whole lines. */
+const ESCPOS = fileURLToPath(new URL("../../../../agent/src/encoding/escpos.rs", import.meta.url));
+
+/**
+ * The line pitch is not a bound on the wire, but it is a contract across it all the same: this
+ * server charges and previews a block by whole lines of `LINE_PITCH_DOTS`, and the agent feeds the
+ * paper by its own figure. If the two differ, every raster's preview is wrong by the difference.
+ */
+describe("the agent's line pitch matches this server's", () => {
+	it("LINE_PITCH_DOTS", () => {
+		expect(agentBound("LINE_PITCH_DOTS", ESCPOS)).toBe(LINE_PITCH_DOTS);
+	});
+
+	/** The agent feeds a barcode on from the height it set, and this server charges the same height. */
+	it("BARCODE_HEIGHT_DOTS", () => {
+		expect(agentBound("BARCODE_HEIGHT_DOTS", ESCPOS)).toBe(BARCODE_HEIGHT_DOTS);
 	});
 });

@@ -486,4 +486,32 @@ describe("the worked examples", () => {
 		expect(blocks.filter((block) => block.kind === "RASTER")).toHaveLength(2);
 		expect(blocks.filter((block) => block.kind === "SYMBOL")).toHaveLength(1);
 	});
+
+	/**
+	 * The margin and pad example, and the one claim its caption makes in numbers: half a line above
+	 * and below a QR code costs it one line more than the same code with no room.
+	 */
+	it("compiles the markup page's margin and pad receipt clean, and charges the room it describes", async () => {
+		await prisma.asset.deleteMany({ where: { name: "logo" } });
+		await createAsset("logo", LOGO_PNG);
+		const deviceId = await device("spacing");
+		const example = labelledExample("room around blocks");
+
+		const result = await preview(deviceId, example);
+
+		expect(result.errors, `the margin and pad example does not compile: ${JSON.stringify(result.errors)}`).toEqual([]);
+		const qr = (result.lines ?? []).flatMap((line) => line.blocks).find((block) => block.kind === "SYMBOL");
+		const bare = await preview(deviceId, "<align to=center><qr>https://natroutter.fi</qr></align>");
+		expect(qr?.heightLines).toBe((bare.lines?.[0].blocks[0].heightLines ?? 0) + 1);
+	});
 });
+
+/** A markup page example, by the label printed above it. */
+function labelledExample(label: string): string {
+	const open = MARKUP_PAGE.indexOf(`<CodeBlock label="${label}">{\``);
+	expect(open, `the markup page has no example labelled "${label}"`).toBeGreaterThan(-1);
+	const start = open + `<CodeBlock label="${label}">{\``.length;
+	const end = MARKUP_PAGE.indexOf("`}</CodeBlock>", start);
+	expect(end).toBeGreaterThan(start);
+	return MARKUP_PAGE.slice(start, end);
+}

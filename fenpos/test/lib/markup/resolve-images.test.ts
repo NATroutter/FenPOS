@@ -510,6 +510,23 @@ describe("dots that have to travel with the job", () => {
 		expect(images.get("logo")?.inline?.get(PAPER_DOTS / 2)?.widthDots).toBe(PAPER_DOTS / 2);
 	});
 
+	/** The raster the agent holds is the whole image, so one trimmed of its blank edges travels. */
+	it("dithers a stored image at the paper's width when a negative margin trims it", async () => {
+		await createAsset("logo", PNG);
+
+		const images = await resolve(["<image margin=-12>logo</image>"]);
+
+		expect(images.get("logo")?.inline?.get(PAPER_DOTS)?.widthDots).toBe(PAPER_DOTS);
+	});
+
+	it("dithers an image with side margins at the share of the paper they leave", async () => {
+		await createAsset("logo", PNG);
+
+		const images = await resolve(["<image margin=0,24>logo</image>"]);
+
+		expect(images.get("logo")?.inline?.get(PAPER_DOTS - 48)?.widthDots).toBe(PAPER_DOTS - 48);
+	});
+
 	/**
 	 * The measurement and the dots come out of the same fetch. Before this they did not: the size
 	 * was read and the bytes dropped, so printing a URL image went to the host once to measure it and

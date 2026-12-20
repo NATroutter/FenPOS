@@ -1,4 +1,5 @@
 import type { ItemNode, ListNode, ListStyle, Node } from "@/lib/markup/document";
+import { overriding, type Sides } from "@/lib/markup/spacing";
 
 /**
  * Turns a list into the printed lines it stands for.
@@ -67,7 +68,10 @@ export function expandList(list: ListNode, indent: number): LineDraft[] {
 		// nested list: an entry whose marker never printed is an entry the reader cannot count.
 		drafts.push({
 			line: item.line,
-			nodes: [...marker(item, bodies === null ? null : bodies[index], indent, width), ...entry.own],
+			nodes: [
+				...marker(item, bodies === null ? null : bodies[index], indent, width, overriding(item.spacing, list.spacing)),
+				...entry.own,
+			],
 			indent: hanging,
 		});
 
@@ -181,11 +185,18 @@ function blank(node: Node): boolean {
  * @param body the written marker, or null for a drawn one
  * @param indent columns the list is set in from the left
  * @param width columns the marker column occupies, the space after it included
+ * @param spacing the room around a drawn marker: the entry's own, over what its list gives every entry
  * @returns the nodes to place before the entry's content
  */
-function marker(item: ItemNode, body: string | null, indent: number, width: number): Node[] {
+function marker(item: ItemNode, body: string | null, indent: number, width: number, spacing?: Sides): Node[] {
 	if (body === null) {
-		const box: Node = { kind: "check", checked: item.done, line: item.line, column: item.column };
+		const box: Node = {
+			kind: "check",
+			checked: item.done,
+			line: item.line,
+			column: item.column,
+			...(spacing ? { spacing } : {}),
+		};
 		return indent > 0 ? [spaces(indent, item), box, spaces(1, item)] : [box, spaces(1, item)];
 	}
 	return [text(`${" ".repeat(indent)}${body.padStart(width - 1)} `, item)];

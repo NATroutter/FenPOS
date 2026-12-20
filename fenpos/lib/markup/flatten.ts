@@ -9,14 +9,17 @@ import type { Node } from "@/lib/markup/document";
 import { MARKUP_ERRORS, MarkupError } from "@/lib/markup/errors";
 import { expandList } from "@/lib/markup/lists";
 import { type Directive, type Line, PLAIN, type SpanStyle } from "@/lib/markup/model";
+import { placedLines, placeSymbol } from "@/lib/markup/placement";
+import type { Sides } from "@/lib/markup/spacing";
 
 /**
  * Turns a document's tree into the printed lines the compiler and the renderer already understand.
  *
- * The tree says what the document is; this says what each line of it prints. Nothing is checked
- * here — every shape rule was settled while the tree was built — so the only decisions left are
+ * The tree says what the document is; this says what each line of it prints. Nearly nothing is
+ * checked here (every shape rule was settled while the tree was built), so the decisions left are
  * arithmetic ones: which line a node belongs to, what style the scopes above it resolve to, and how
- * many dots a symbol takes.
+ * many dots a symbol takes. The one rule left for here is room around the printer's own text, which
+ * depends on whether the whole line is drawn, and only a whole line can say.
  *
  * Measuring is the one thing this stage does that the tree cannot. A symbol's size needs an encoder,
  * and the same tree is built wherever markup is parsed while only the server can encode, so the
@@ -73,7 +76,7 @@ function splitAtBreaks(nodes: Node[], firstNumber: number): TopLine[] {
 				if (index > 0) {
 					lines.push(blankLine(part.number));
 				}
-				current().nodes.push({ ...node, children: part.nodes });
+				current().nodes.push({ ...node, children: part.nodes, ...spanSpacing(node, index, inner.length) });
 				// Carried out of the recursion: a list inside an `<align>` still hangs its wrapped rows
 				// under its own text, and the wrapper is handed the line rather than the tree.
 				current().indent = part.indent;
@@ -96,6 +99,29 @@ function splitAtBreaks(nodes: Node[], firstNumber: number): TopLine[] {
 		current().nodes.push(node);
 	}
 	return lines;
+}
+
+/**
+ * The room one line of a scope that spans lines takes, the way CSS puts a margin around a block:
+ * the top above its first line, the bottom below its last, and the left and right beside every
+ * line it covers.
+ *
+ * @param node the scope, align or wrap being copied onto a line
+ * @param index which of its lines this is
+ * @param count how many lines it covers
+ * @returns the room for this line's copy, or nothing to change when the node takes no room
+ */
+function spanSpacing(node: Node, index: number, count: number): { spacing?: Sides } {
+	if (node.kind !== "scope" || !node.spacing || count === 1) {
+		return {};
+	}
+	return {
+		spacing: {
+			...node.spacing,
+			top: index === 0 ? node.spacing.top : null,
+			bottom: index === count - 1 ? node.spacing.bottom : null,
+		},
+	};
 }
 
 function blankLine(number: number): TopLine {
@@ -190,6 +216,7 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 				});
 				break;
 			case "scope":
+				requireNoRoom(node);
 				walk(node.children, { ...style, ...node.patch }, line);
 				break;
 			case "align":
@@ -207,13 +234,19 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 				line.directives.push({ kind: "RULE", character: node.character, sourceColumn: node.column });
 				break;
 			case "symbol":
-				line.directives.push(measured(node.spec, node.line, node.column));
+				line.directives.push(measured(node.spec, node.line, node.column, node.spacing));
 				break;
 			case "image":
 				// Null means the tag carried no width, which is the whole printable width. The tree keeps
 				// the two apart so a later stage can tell a caller who asked for 100 from one who asked
 				// for nothing; a native line has no such stage, so the default is filled in here.
-				line.directives.push({ kind: "IMAGE", ref: node.ref, widthPercent: node.widthPercent ?? 100 });
+				line.directives.push({
+					kind: "IMAGE",
+					ref: node.ref,
+					widthPercent: node.widthPercent ?? 100,
+					sourceColumn: node.column,
+					...(node.spacing ? { spacing: node.spacing } : {}),
+				});
 				break;
 			case "block":
 				throw new Error("a block cannot be flattened to a native line");
@@ -229,6 +262,30 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
 }
 
 /**
+ * Refuses room around the printer's own text on a line the printer prints as characters.
+ *
+ * Room is room in a picture of the line, and this line is sent as character codes, so there is
+ * nothing to put it around. Only the sides this line's part of the text takes count: text spanning
+ * lines takes its top on its first line and its bottom on its last.
+ *
+ * @param node a scope on a native line
+ * @throws MarkupError naming the first `margin` or `pad` attribute the tag wrote
+ */
+function requireNoRoom(node: Extract<Node, { kind: "scope" }>): void {
+	const written = node.spacingWritten;
+	if (!written || !node.spacing || Object.values(node.spacing).every((side) => side === null)) {
+		return;
+	}
+	throw new MarkupError(
+		MARKUP_ERRORS.invalidAttribute,
+		node.line,
+		written.column,
+		written.name,
+		`<text> ${written.name} applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters`,
+	);
+}
+
+/**
  * Measures a symbol and turns it into the directive that carries it.
  *
  * The size comes from {@link symbolGeometry} rather than from anything computed here, so the paper
@@ -241,12 +298,22 @@ function walk(nodes: Node[], style: SpanStyle, line: Line): void {
  * @param spec the validated symbol
  * @param line the line its opening tag was written on
  * @param column the column its opening tag was written at
+ * @param spacing the room the tag asked for around the symbol
  * @returns the directive to append to the line
  * @throws MarkupError if the encoder refuses this content
  */
-function measured(spec: SymbolSpec, line: number, column: number): Directive {
+function measured(spec: SymbolSpec, line: number, column: number, spacing?: Sides): Directive {
 	const geometry = encode(spec, line, column);
-	const size = { heightLines: geometry.heightLines, widthDots: geometry.widthDots, sourceColumn: column };
+	// A barcode is fed on to the next whole line when nothing sets its bottom, as the agent does when
+	// told nothing. A QR code and a PDF417 are not, so their default feed after is none.
+	const placement = placeSymbol(geometry.heightDots, spacing, spec.kind === "BARCODE");
+	const size = {
+		heightLines: placedLines(geometry.heightDots, placement),
+		heightDots: geometry.heightDots,
+		widthDots: geometry.widthDots,
+		sourceColumn: column,
+		placement,
+	};
 	switch (spec.kind) {
 		case "QR":
 			return { kind: "QR", content: spec.content, size: spec.size, ...size };

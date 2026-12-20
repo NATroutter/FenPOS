@@ -6,11 +6,19 @@ export type AttributeSpec = (
 	| { kind: "enum"; values: readonly string[] }
 	| { kind: "text"; maxLength: number; names?: NameSource }
 	| { kind: "char" }
+	/**
+	 * One to four whole numbers separated by commas, read the way CSS reads `margin`: one sets every
+	 * side, two set the top and bottom then the left and right, three set the top, the left and right,
+	 * then the bottom, and four go round from the top. Kept as all four, top first.
+	 */
+	| { kind: "sides"; min: number; max: number }
 ) & {
 	/** The tag means nothing without this attribute, so leaving it off is refused. */
 	required?: true;
 	/** The attribute means nothing unless something else holds a particular value. */
 	appliesWhen?: AppliesWhen;
+	/** The shorthand this attribute sets one side of, which an editor offers instead of the four sides. */
+	sideOf?: string;
 };
 
 /**
@@ -71,6 +79,19 @@ export interface RawAttribute {
 export type Attributes = Readonly<Record<string, string | number>>;
 
 const INTEGER = /^-?\d+$/;
+
+/** One to four integers, a comma between each and any spaces after it. */
+const SIDES = /^-?\d+(?:, *-?\d+){0,3}$/;
+
+/**
+ * The four sides one to four values set, top, right, bottom and left, in the order CSS gives them.
+ *
+ * @param values what was written, already known to be one to four numbers
+ */
+export function expandSides(values: readonly number[]): [number, number, number, number] {
+	const [top, right = top, bottom = top, left = right] = values;
+	return [top, right, bottom, left];
+}
 
 /**
  * Checks a tag's attributes against its table.
@@ -237,6 +258,17 @@ function coerce(tag: string, attribute: RawAttribute, spec: AttributeSpec, line:
 				throw refuse("a single character");
 			}
 			return attribute.value;
+		}
+		case "sides": {
+			const expected = `1 to 4 whole numbers from ${spec.min} to ${spec.max}, separated by commas`;
+			if (!SIDES.test(attribute.value)) {
+				throw refuse(expected);
+			}
+			const values = attribute.value.split(",").map((value) => Number.parseInt(value.trim(), 10));
+			if (values.some((value) => value < spec.min || value > spec.max)) {
+				throw refuse(expected);
+			}
+			return expandSides(values).join(",");
 		}
 		default: {
 			const exhaustive: never = spec;

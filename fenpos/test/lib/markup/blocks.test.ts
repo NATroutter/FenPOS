@@ -4,7 +4,7 @@ import { BarcodeSystem } from "@/lib/domain/enums";
 import { directiveSchema } from "@/lib/link/protocol";
 import {
 	dotWidth,
-	LINE_HEIGHT_DOTS,
+	LINE_PITCH_DOTS,
 	pdf417Columns,
 	SymbolEncodeError,
 	symbolGeometry,
@@ -34,7 +34,7 @@ describe("symbolGeometry", () => {
 
 	it("reports height in whole lines, rounded up", () => {
 		const geometry = symbolGeometry({ kind: "QR", content: "https://example.com/o/123", size: 6 });
-		expect(geometry.heightLines).toBe(Math.ceil(geometry.heightDots / LINE_HEIGHT_DOTS));
+		expect(geometry.heightLines).toBe(Math.ceil(geometry.heightDots / LINE_PITCH_DOTS));
 		expect(geometry.heightLines).toBeGreaterThan(0);
 	});
 
@@ -138,7 +138,7 @@ describe("symbolGeometry", () => {
 	 * to report, exactly as it is for EAN13 above.
 	 */
 	it("measures the UPCE form it accepts", () => {
-		expect(symbolGeometry({ kind: "BARCODE", content: "0123456", system: "UPCE" }).heightLines).toBe(5);
+		expect(symbolGeometry({ kind: "BARCODE", content: "0123456", system: "UPCE" }).heightLines).toBe(4);
 	});
 
 	/**
@@ -171,7 +171,7 @@ describe("symbolGeometry", () => {
 	 * like belt and braces rather than the only thing standing between a caller and that 202.
 	 */
 	it("refuses non-ASCII CODE128 content that the encoder would happily measure", () => {
-		expect(symbolGeometry({ kind: "BARCODE", content: "café", system: "CODE128" }).heightLines).toBe(5);
+		expect(symbolGeometry({ kind: "BARCODE", content: "café", system: "CODE128" }).heightLines).toBe(4);
 		expect(validateSymbolContent({ kind: "BARCODE", content: "café", system: "CODE128" })).toMatch(/ASCII/);
 		expect(validateSymbolContent({ kind: "BARCODE", content: "cafe", system: "CODE128" })).toBeNull();
 	});
@@ -193,7 +193,9 @@ describe("symbolGeometry", () => {
 
 	it("measures an EAN13 barcode at the fixed 100-dot height", () => {
 		const geometry = symbolGeometry({ kind: "BARCODE", content: "5901234123457", system: "EAN13" });
-		expect(geometry.heightLines).toBe(5);
+		expect(geometry.heightDots).toBe(100);
+		// 100 dots is three lines and a third of 30-dot pitch, and the agent feeds it on to the fourth.
+		expect(geometry.heightLines).toBe(4);
 	});
 
 	/**

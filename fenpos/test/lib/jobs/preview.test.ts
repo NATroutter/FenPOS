@@ -9,7 +9,7 @@ import { submitJob } from "@/lib/jobs/dispatch";
 import { compilePreview, compilePreviewWithContext, faultOf } from "@/lib/jobs/preview";
 import { type CompiledJob, rasterBytes } from "@/lib/link/protocol";
 import { type AgentLink, registerLink, unregisterLink } from "@/lib/link/registry";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth, LINE_PITCH_DOTS } from "@/lib/markup/blocks";
 import { resolveFonts } from "@/lib/markup/resolve-fonts";
 import { typefaceFor } from "@/lib/raster/fonts";
 import { createVariable } from "@/lib/variables/variable-service";
@@ -176,7 +176,7 @@ describe("compilePreview with a configured font", () => {
 		const result = await compilePreview(deviceId, { data });
 
 		expect(result.errors).toEqual([]);
-		expect(result.rasterLines).toBe(Math.ceil(heightDots / LINE_HEIGHT_DOTS));
+		expect(result.rasterLines).toBe(Math.ceil(heightDots / LINE_PITCH_DOTS));
 		expect(result.rasterBytes).toBe(rasterBytes(dotWidth(20), heightDots));
 	});
 

@@ -9,16 +9,25 @@ import {
 	type Line as WireLine,
 	type Span as WireSpan,
 } from "@/lib/link/protocol";
-import { dotWidth, LINE_HEIGHT_DOTS } from "@/lib/markup/blocks";
+import { dotWidth } from "@/lib/markup/blocks";
 import { validateCharset } from "@/lib/markup/charset";
 import type { Document, ParseOptions } from "@/lib/markup/document";
 import { MARKUP_ERRORS, MarkupError, UnsupportedCharacterError } from "@/lib/markup/errors";
 import { resolveFills } from "@/lib/markup/fill";
 import { flattenLine, needsRaster, splitLines } from "@/lib/markup/flatten";
 import { type ImageSource, imageGeometry, type ResolvedImages } from "@/lib/markup/images";
-import { isDirectiveOnly, type Line, type SpanStyle } from "@/lib/markup/model";
+import { type Directive, isDirectiveOnly, type Line, type SpanStyle } from "@/lib/markup/model";
 import { normaliseSource, parseDocument, type VariableContext } from "@/lib/markup/parser";
+import {
+	lineSpacing,
+	type Placement,
+	placedLines,
+	placeRaster,
+	placeSymbol,
+	requireRoomBeside,
+} from "@/lib/markup/placement";
 import type { ResolvedFonts } from "@/lib/markup/resolve-fonts";
+import { added } from "@/lib/markup/spacing";
 import { wrapLine } from "@/lib/markup/wrapper";
 import { builtinTypeface, type Typeface, typefaceFor } from "@/lib/raster/fonts";
 import { buildFlow, type LayoutContext, renderRasterLine } from "@/lib/raster/layout";
@@ -288,19 +297,22 @@ export function layOut(request: PrintRequest, settings: CompileSettings, limits:
 				// rather than by the one line its text would have cost. The charset check is skipped
 				// deliberately: a codepage bounds what the *printer* can put on paper, and nothing on
 				// this line reaches the printer as a character.
-				const raster = renderRasterLine(top.nodes, layoutContext(settings, limits), dotWidth(top.indent));
-				requireRasterFitsTheWire(raster, top.number);
+				const drawn = renderRasterLine(top.nodes, layoutContext(settings, limits), dotWidth(top.indent));
+				requireRasterFitsTheWire(drawn, top.number);
+				// The room above and below the line is fed by the printer rather than drawn, which costs
+				// a few bytes where a blank row of dots costs a whole row of them.
+				const { raster, placement } = placeRaster(drawn, lineSpacing(top.nodes));
 				lines.push({
 					align: "LEFT",
 					wrap: null,
 					spans: [],
 					fills: [],
-					directives: [{ kind: "RASTER", raster, heightLines: Math.ceil(raster.heightDots / LINE_HEIGHT_DOTS) }],
+					directives: [{ kind: "RASTER", raster, heightLines: placedLines(raster.heightDots, placement), placement }],
 				});
 				continue;
 			}
 			const parsed = flattenLine(top.nodes);
-			requireSymbolsFitThePaper(parsed, top.number, settings.columns);
+			requireBlocksFitThePaper(parsed, top.number, settings.columns);
 			const checked = validateCharset(parsed, settings.codepage, settings.onUnsupported);
 			// After this line no fill remains, which is what lets the wrapper, the wire types and
 			// the agent all stay ignorant of the tag. It runs after the charset check so that an
@@ -592,7 +604,7 @@ export function collectDocumentErrors(
 			const parsed = flattenLine(top.nodes);
 			// Collected alongside the charset failures, so the preview shows an over-wide symbol as a
 			// refusal while it is being written rather than only when the job is submitted.
-			requireSymbolsFitThePaper(parsed, top.number, settings.columns);
+			requireBlocksFitThePaper(parsed, top.number, settings.columns);
 			validateCharset(parsed, settings.codepage, settings.onUnsupported);
 		} catch (error) {
 			const translated = translate(error, top.number);
@@ -608,7 +620,7 @@ export function collectDocumentErrors(
 }
 
 /**
- * Refuses a symbol measured wider than the device's paper.
+ * Refuses a symbol measured wider than the device's paper, and an image whose side room leaves none.
  *
  * **Nothing else in the system says no to this.** A symbol wider than the print head does not come
  * out smaller; it comes out with bars missing off the right edge, and a barcode with bars missing is
@@ -622,27 +634,38 @@ export function collectDocumentErrors(
  * width is measured at a 2:1 bar ratio while the renderers draw 3:1. A warning that does not fire is
  * not a warning.
  *
- * Images are not checked here: `<image>` is bounded to 100% of the paper by the parser, so it cannot
- * reach this state.
+ * An image is a share of whatever paper its side room leaves, so it always fits what is left, and
+ * what is checked for one is only that its side room leaves some.
  *
  * @param line the parsed line
  * @param lineNumber the line of the document it was written on, for the refusal to name
  * @param columns the device's width in printer columns
  * @throws MarkupError naming the tag and its column
  */
-function requireSymbolsFitThePaper(line: Line, lineNumber: number, columns: number): void {
+function requireBlocksFitThePaper(line: Line, lineNumber: number, columns: number): void {
 	const paper = dotWidth(columns);
 	for (const directive of line.directives) {
-		if (!("widthDots" in directive) || directive.widthDots <= paper) {
+		if (directive.kind === "IMAGE") {
+			const beside = added(directive.spacing?.left) + added(directive.spacing?.right);
+			requireRoomBeside("image", beside, paper, "paper", lineNumber, directive.sourceColumn);
+			continue;
+		}
+		if (!("widthDots" in directive)) {
 			continue;
 		}
 		const tag = directive.kind.toLowerCase();
+		const beside = directive.placement.insetLeft + directive.placement.insetRight;
+		if (directive.widthDots + beside <= paper) {
+			continue;
+		}
 		throw new MarkupError(
 			MARKUP_ERRORS.symbolTooWide,
 			lineNumber,
 			directive.sourceColumn,
 			tag,
-			`This <${tag}> prints ${directive.widthDots} dots wide, more than the ${paper} this device's paper has. Shorten its content, or print it on wider paper.`,
+			beside === 0
+				? `This <${tag}> prints ${directive.widthDots} dots wide, more than the ${paper} this device's paper has. Shorten its content, or print it on wider paper.`
+				: `This <${tag}> prints ${directive.widthDots} dots wide and its margins take ${beside} more, together more than the ${paper} this device's paper has. Shorten its content, take room off its sides, or print it on wider paper.`,
 		);
 	}
 }
@@ -774,11 +797,8 @@ function lineCost(line: Line, settings: CompileSettings): number {
 		} else if (directive.kind === "RASTER") {
 			blockHeight += directive.heightLines;
 		} else if (directive.kind === "IMAGE") {
-			blockHeight += imageGeometry(
-				resolved(directive.ref, settings),
-				directive.widthPercent,
-				settings.columns,
-			).heightLines;
+			const placed = placeImage(directive, settings);
+			blockHeight += placedLines(placed.heightDots, placed.placement);
 		} else if (directive.kind === "RULE") {
 			hasRule = true;
 		}
@@ -866,20 +886,31 @@ function toWireLine(line: Line, settings: CompileSettings): WireLine {
 		} else if (directive.kind === "FEED") {
 			directives.push({ type: "FEED", lines: directive.lines });
 		} else if (directive.kind === "QR") {
-			directives.push({ type: "QR", content: directive.content, size: directive.size });
+			directives.push({
+				type: "QR",
+				content: directive.content,
+				size: directive.size,
+				...wirePlacement(directive.placement),
+			});
 		} else if (directive.kind === "BARCODE") {
-			directives.push({ type: "BARCODE", system: directive.system, content: directive.content });
+			directives.push({
+				type: "BARCODE",
+				system: directive.system,
+				content: directive.content,
+				...wirePlacement(directive.placement),
+			});
 		} else if (directive.kind === "PDF417") {
 			directives.push({
 				type: "PDF417",
 				content: directive.content,
 				errorLevel: directive.errorLevel,
 				columns: directive.columns,
+				...wirePlacement(directive.placement),
 			});
 		} else if (directive.kind === "DRAWER") {
 			directives.push({ type: "DRAWER", pin: directive.pin });
 		} else if (directive.kind === "IMAGE") {
-			directives.push(toWireImage(directive.ref, directive.widthPercent, settings));
+			directives.push(toWireImage(directive, settings));
 		} else if (directive.kind === "RASTER") {
 			// The one directive whose dots were produced here rather than described. It crosses as an
 			// image because that is what it is by the time the agent sees it: the line's own text,
@@ -892,6 +923,7 @@ function toWireLine(line: Line, settings: CompileSettings): WireLine {
 					heightDots: directive.raster.heightDots,
 					data: directive.raster.packed.toString("base64"),
 				},
+				...wirePlacement(directive.placement),
 			});
 		}
 	}
@@ -915,34 +947,98 @@ function toWireLine(line: Line, settings: CompileSettings): WireLine {
  * cleanly and then fail behind a printer, which is the class of failure this pipeline exists to
  * prevent, so a pre-pass that produced the wrong set fails here instead.
  *
- * @param ref the reference as written between the tags
- * @param widthPercent the tag's `width` attribute: the share of the paper's width to print at
+ * @param directive the image, with the share of the paper it prints at and the room around it
  * @param settings the compile settings, carrying the paper width and what the pre-pass resolved
  * @returns the directive to send
  * @throws Error if the dots for this width were neither synced nor resolved, which is a server bug
  */
-function toWireImage(ref: string, widthPercent: number, settings: CompileSettings): WireDirective {
-	const source = resolved(ref, settings);
-	const { widthDots } = imageGeometry(source, widthPercent, settings.columns);
+function toWireImage(directive: ImageDirective, settings: CompileSettings): WireDirective {
+	const placed = placeImage(directive, settings);
 
-	const raster = source.inline?.get(widthDots);
-	if (raster) {
+	if (placed.raster) {
 		return {
 			type: "IMAGE",
 			source: {
 				kind: "INLINE",
-				widthDots: raster.widthDots,
-				heightDots: raster.heightDots,
-				data: raster.packed.toString("base64"),
+				widthDots: placed.raster.widthDots,
+				heightDots: placed.raster.heightDots,
+				data: placed.raster.packed.toString("base64"),
 			},
+			...wirePlacement(placed.placement),
 		};
 	}
 
-	if (widthDots !== dotWidth(settings.columns)) {
+	if (placed.widthDots !== dotWidth(settings.columns)) {
 		throw new Error(
-			`The image '${ref}' prints ${widthDots} dots wide, a width no raster was synced or resolved for; resolveImages must run first`,
+			`The image '${directive.ref}' prints ${placed.widthDots} dots wide, a width no raster was synced or resolved for; resolveImages must run first`,
 		);
 	}
 
-	return { type: "IMAGE", source: { kind: "REF", ref, widthDots } };
+	return {
+		type: "IMAGE",
+		source: { kind: "REF", ref: directive.ref, widthDots: placed.widthDots },
+		...wirePlacement(placed.placement),
+	};
+}
+
+type ImageDirective = Extract<Directive, { kind: "IMAGE" }>;
+
+/**
+ * Where an image on a line of its own prints, and the dots it prints when they travel with the job.
+ *
+ * Exported for the paper preview, which draws the image the same way the job places it.
+ *
+ * Its width is a share of what its side margins leave of the paper. The dots are the ones the
+ * pre-pass resolved, trimmed where a negative margin asks. An image named by reference is the
+ * synced raster as it is, which the pre-pass guarantees for any image that trims nothing.
+ *
+ * @param directive the image and the room around it
+ * @param settings the compile settings, carrying the paper width and what the pre-pass resolved
+ */
+export function placeImage(
+	directive: ImageDirective,
+	settings: CompileSettings,
+): { raster: ImageRaster | null; placement: Placement; widthDots: number; heightDots: number } {
+	const source = resolved(directive.ref, settings);
+	const spacing = directive.spacing;
+	const inset = added(spacing?.left) + added(spacing?.right);
+	const geometry = imageGeometry(source, directive.widthPercent, settings.columns, inset);
+
+	const raster = source.inline?.get(geometry.widthDots);
+	if (raster) {
+		const placed = placeRaster(raster, spacing);
+		return {
+			raster: placed.raster,
+			placement: placed.placement,
+			widthDots: geometry.widthDots,
+			heightDots: placed.raster.heightDots,
+		};
+	}
+	return {
+		raster: null,
+		placement: placeSymbol(geometry.heightDots, spacing, true),
+		widthDots: geometry.widthDots,
+		heightDots: geometry.heightDots,
+	};
+}
+
+/**
+ * The placement as the wire carries it.
+ *
+ * Both feeds always travel, holding either what the tag set or the default, so the agent never has
+ * to work out what the server already charged. An inset travels only when there is one, which keeps
+ * an older agent's print area untouched by anything it would not understand.
+ */
+function wirePlacement(placement: Placement): {
+	feedBefore: number;
+	feedAfter: number;
+	insetLeft?: number;
+	insetRight?: number;
+} {
+	return {
+		feedBefore: placement.feedBefore,
+		feedAfter: placement.feedAfter,
+		...(placement.insetLeft > 0 ? { insetLeft: placement.insetLeft } : {}),
+		...(placement.insetRight > 0 ? { insetRight: placement.insetRight } : {}),
+	};
 }

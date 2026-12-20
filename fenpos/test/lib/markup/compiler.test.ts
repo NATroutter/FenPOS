@@ -15,6 +15,7 @@ import {
 	requireRasterFitsTheWire,
 } from "@/lib/markup/compiler";
 import type { ResolvedImages } from "@/lib/markup/images";
+import { Canvas } from "@/lib/raster/canvas";
 import { bundledFace } from "@/lib/raster/fonts";
 import { DEFAULT_LIMITS } from "@/lib/settings/settings-service";
 
@@ -434,7 +435,7 @@ describe("block line budget", () => {
 	 * Two images as the pre-pass resolves them, one stored and one remote.
 	 *
 	 * Ten columns is 120 dots, so the portrait logo is exactly the paper's width and twice its
-	 * height — ten lines of 24 dots — and halving its width halves the paper it costs. Sizes chosen
+	 * height (eight lines of 30 dots), and halving its width halves the paper it costs. Sizes chosen
 	 * to divide evenly so the expected line counts below can be checked by eye rather than
 	 * recomputed by the same arithmetic they are meant to be testing.
 	 */
@@ -565,10 +566,10 @@ describe("block line budget", () => {
 	});
 
 	it("charges an image the paper its dots will cover", () => {
-		// 120 dots wide, so 240 dots tall, which is ten lines of 24.
+		// 120 dots wide, so 240 dots tall, which is eight lines of 30.
 		expect(
 			countOutputLines({ data: "<image>logo</image>", linefeed: "LF", variables: {} }, SETTINGS, BUDGET_LIMITS),
-		).toBe(10);
+		).toBe(8);
 	});
 
 	it("charges a half-width image half the paper", () => {
@@ -578,18 +579,18 @@ describe("block line budget", () => {
 				SETTINGS,
 				BUDGET_LIMITS,
 			),
-		).toBe(5);
+		).toBe(4);
 	});
 
 	it("charges a URL image from its own dimensions, the same as a stored one", () => {
-		// Landscape, so at full width it is half as tall as the paper is wide: 60 dots, three lines.
+		// Landscape, so at full width it is half as tall as the paper is wide: 60 dots, two lines.
 		expect(
 			countOutputLines(
 				{ data: "<image>https://x.test/l.png?v=2</image>", linefeed: "LF", variables: {} },
 				SETTINGS,
 				BUDGET_LIMITS,
 			),
-		).toBe(3);
+		).toBe(2);
 	});
 
 	it("refuses a job whose images do not fit, the same as one whose text does not", () => {
@@ -597,7 +598,7 @@ describe("block line budget", () => {
 			...DEFAULT_LIMITS,
 			maxLineChars: 40,
 			maxTotalChars: 100,
-			maxOutputLines: 9,
+			maxOutputLines: 7,
 		};
 		const request = readRequest({ data: "<image>logo</image>", linefeed: "LF" }, SETTINGS, MAX_VARIABLE_VALUE_CHARS);
 
@@ -647,8 +648,14 @@ describe("block line budget", () => {
 		);
 		const job = compile("job-1", "kitchen", request, limits, WIDE_SETTINGS);
 
-		expect(job.lines[0].directives).toEqual([{ type: "QR", content: "https://example.com/o/1", size: 8 }]);
-		expect(job.lines[1].directives).toEqual([{ type: "BARCODE", system: "EAN13", content: "1234567890128" }]);
+		// Both feeds always travel. A QR code is fed nothing after it, and a barcode on to the next whole
+		// line, which for its 100 dots is 20 more.
+		expect(job.lines[0].directives).toEqual([
+			{ type: "QR", content: "https://example.com/o/1", size: 8, feedBefore: 0, feedAfter: 0 },
+		]);
+		expect(job.lines[1].directives).toEqual([
+			{ type: "BARCODE", system: "EAN13", content: "1234567890128", feedBefore: 0, feedAfter: 20 },
+		]);
 		// `columns` is the exception to "unchanged": the symbol's layout is measured here and has to
 		// travel, because the printer's own default is to choose one. See `directiveSchema`.
 		expect(job.lines[2].directives).toEqual([
@@ -657,6 +664,8 @@ describe("block line budget", () => {
 				content: "ORDER-1",
 				errorLevel: 4,
 				columns: pdf417Columns(symbolGeometry({ kind: "PDF417", content: "ORDER-1", errorLevel: 4 }).widthDots),
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 		expect(job.lines[3].directives).toEqual([{ type: "DRAWER", pin: 5 }]);
@@ -714,7 +723,7 @@ describe("images on the wire", () => {
 
 	it("names a stored image at the paper's width, rather than sending its dots again", () => {
 		expect(directivesFor("<image>logo</image>")).toEqual([
-			{ type: "IMAGE", source: { kind: "REF", ref: "logo", widthDots: 120 } },
+			{ type: "IMAGE", source: { kind: "REF", ref: "logo", widthDots: 120 }, feedBefore: 0, feedAfter: 0 },
 		]);
 	});
 
@@ -723,6 +732,8 @@ describe("images on the wire", () => {
 			{
 				type: "IMAGE",
 				source: { kind: "INLINE", widthDots: 120, heightDots: 60, data: Buffer.alloc(15 * 60).toString("base64") },
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 	});
@@ -736,6 +747,8 @@ describe("images on the wire", () => {
 			{
 				type: "IMAGE",
 				source: { kind: "INLINE", widthDots: 60, heightDots: 120, data: Buffer.alloc(8 * 120).toString("base64") },
+				feedBefore: 0,
+				feedAfter: 0,
 			},
 		]);
 	});
@@ -978,7 +991,7 @@ describe("a document in one string", () => {
 
 	it("charges a table by its height in lines", () => {
 		const source = "<table>\n<row><cell>a</cell></row>\n<row><cell>b</cell></row>\n</table>";
-		expect(countOutputLines(request(source), settingsWith({}), LIMITS)).toBe(Math.ceil((2 * 36 + 3) / 24));
+		expect(countOutputLines(request(source), settingsWith({}), LIMITS)).toBe(Math.ceil((2 * 36 + 3) / 30));
 	});
 
 	it("reports a table width error with the cell's line and column", () => {
@@ -1013,6 +1026,293 @@ describe("a document in one string", () => {
 		const job = compile("j", "d", request(legacy.join("\n")), LIMITS, settingsWith({}));
 
 		expect(job.lines).toEqual(EXPECTED_LEGACY_WIRE);
+	});
+});
+
+/**
+ * Margin and pad on every tag that takes them, as they reach the wire.
+ *
+ * Each case writes room above, below and beside one element and reads back the feeds and insets its
+ * line carries, and what that costs the line budget: the feed before, the picture and the feed after,
+ * rounded up to whole lines.
+ */
+describe("the room around an element on the wire", () => {
+	/** An outline 104 by 40 dots, inset 8 from the sides and 10 from the top and bottom. */
+	const framed = (() => {
+		const canvas = new Canvas(120, 60);
+		canvas.rect(8, 10, 104, 40, 2);
+		return canvas.pack();
+	})();
+	const stamp = (() => {
+		const canvas = new Canvas(40, 20);
+		canvas.rect(0, 0, 40, 20, 2);
+		return canvas.pack();
+	})();
+	const blank = (widthDots: number, heightDots: number) => ({
+		widthDots,
+		heightDots,
+		packed: Buffer.alloc(Math.ceil(widthDots / 8) * heightDots),
+	});
+
+	const SETTINGS: CompileSettings = {
+		columns: 10,
+		codepage: "CP437",
+		onUnsupported: "REPLACE",
+		defaultWrap: true,
+		defaultLinefeed: "LF",
+		images: new Map([
+			["framed", { width: 120, height: 60, inline: new Map([[120, framed]]) }],
+			["narrow", { width: 120, height: 60, inline: new Map([[96, blank(96, 48)]]) }],
+			["icon", { width: 40, height: 20, natural: stamp, inline: new Map() }],
+		]),
+		fonts: new Map([["mono", bundledFace()]]),
+		variables: null,
+	};
+	const WIDE: CompileSettings = { ...SETTINGS, columns: 42 };
+	const bitCount = (byte: number): number => (byte === 0 ? 0 : (byte & 1) + bitCount(byte >> 1));
+	const LIMITS: CompileLimits = { ...DEFAULT_LIMITS, maxOutputLines: 200 };
+
+	const run = (markup: string, settings = SETTINGS) =>
+		compile("j", "d", { data: markup, linefeed: "LF", variables: {} }, LIMITS, settings);
+	const first = (markup: string, settings = SETTINGS) => run(markup, settings).lines[0].directives[0];
+	const cost = (markup: string, settings = SETTINGS) =>
+		countOutputLines({ data: markup, linefeed: "LF", variables: {} }, settings, LIMITS);
+
+	/** Checks the feeds of the one drawn line `markup` compiles to, and that it costs what they add up to. */
+	const expectDrawnLine = (markup: string, feedBefore: number, feedAfter: number) => {
+		const directive = first(markup);
+		expect(directive, markup).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" }, feedBefore, feedAfter });
+		const height = directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+		expect(cost(markup), markup).toBe(Math.ceil((feedBefore + height + feedAfter) / 30));
+	};
+
+	it.each([
+		["<text font=mono size=24 margin-top=30 margin-bottom=6>Hi</text>"],
+		["<image margin-top=30 margin-bottom=6>icon</image> x"],
+		["<bar value=50 margin-top=30 margin-bottom=6>"],
+		["<box margin-top=30 margin-bottom=6>\nA\n</box>"],
+		["<table margin-top=30 margin-bottom=6>\n<row><cell>A</cell></row>\n</table>"],
+		["<chart type=bar margin-top=30 margin-bottom=6>\n<series>3,1</series>\n</chart>"],
+		["<check margin-top=30 margin-bottom=6> milk"],
+		["<list style=check margin-top=30 margin-bottom=6>\n<item>milk</item>\n</list>"],
+		["<list style=check>\n<item margin-top=30 margin-bottom=6>milk</item>\n</list>"],
+	])("feeds the room above and below a drawn line: %s", (markup) => {
+		expectDrawnLine(markup, 30, 6);
+	});
+
+	it("takes the largest room either side asks for on a shared line", () => {
+		expectDrawnLine("<image margin-top=12>icon</image><image margin=30,0,6>icon</image> x", 30, 6);
+	});
+
+	it("feeds a drawn line on to the next whole line when nothing sets its bottom", () => {
+		const directive = first("<text font=mono size=24 margin-top=12>Hi</text>");
+		const height = directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		expect(directive).toMatchObject({ feedBefore: 12, feedAfter: (30 - ((12 + height) % 30)) % 30 });
+	});
+
+	it("draws the room around a rule inside a block into the block, not onto the wire", () => {
+		const plain = first("<box>\n<hr>\n</box>");
+		const roomy = first("<box>\n<hr margin=12,0>\n</box>");
+		const heightOf = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		expect(roomy).toMatchObject({ feedBefore: 0 });
+		expect(heightOf(roomy)).toBe(heightOf(plain) + 24);
+	});
+
+	it("feeds the top of text spanning lines above its first line only, and the bottom below its last", () => {
+		const { lines } = run("<text font=mono size=24 margin=12,6,18>A\nB\nC</text>");
+		const heightOf = (directive: (typeof lines)[number]["directives"][number]) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+		const [first, middle, last] = lines.map((line) => line.directives[0]);
+
+		expect(lines).toHaveLength(3);
+		expect(first).toMatchObject({ feedBefore: 12, feedAfter: (30 - ((12 + heightOf(first)) % 30)) % 30 });
+		expect(middle).toMatchObject({ feedBefore: 0, feedAfter: (30 - (heightOf(middle) % 30)) % 30 });
+		expect(last).toMatchObject({ feedBefore: 0, feedAfter: 18 });
+	});
+
+	it("feeds the room around a rule drawn in a stored font, which is a drawn line of its own", () => {
+		const { lines } = run("<text font=mono>\n<hr margin=6,12>\n</text>");
+
+		expect(lines).toHaveLength(1);
+		expect(lines[0].directives[0]).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE" },
+			feedBefore: 6,
+			feedAfter: 6,
+		});
+	});
+
+	it("trims blank rows off a drawn line with a negative margin, and never its ink", () => {
+		const plain = first("<image>icon</image> x");
+		const trimmed = first("<image margin=-240,0>icon</image> x");
+		const heightOf = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE" ? directive.source.heightDots : 0;
+
+		const ink = (directive: typeof plain) =>
+			directive.type === "IMAGE" && directive.source.kind === "INLINE"
+				? [...Buffer.from(directive.source.data, "base64")].reduce((sum, byte) => sum + bitCount(byte), 0)
+				: 0;
+
+		// The text row is 24 dots and the stamp 20, so four rows are blank and go. Every dot of ink stays.
+		expect(heightOf(trimmed)).toBe(20);
+		expect(heightOf(plain)).toBe(24);
+		expect(ink(trimmed)).toBe(ink(plain));
+		expect(trimmed).toMatchObject({ feedBefore: 0 });
+	});
+
+	it("sends a QR code's room as feeds and insets, and costs it whole lines", () => {
+		const directive = first("<qr margin=12,24>x</qr>", WIDE);
+		const height = symbolGeometry({ kind: "QR", content: "x", size: 6 }).heightDots;
+
+		expect(directive).toEqual({
+			type: "QR",
+			content: "x",
+			size: 6,
+			feedBefore: 12,
+			feedAfter: 12,
+			insetLeft: 24,
+			insetRight: 24,
+		});
+		expect(cost("<qr margin=12,24>x</qr>", WIDE)).toBe(Math.ceil((24 + height) / 30));
+	});
+
+	it("feeds a barcode on to the next whole line from below its top room", () => {
+		const markup = "<barcode type=CODE128 margin-top=30>AB</barcode>";
+
+		// 30 + 100 dots end 20 short of the fifth line.
+		expect(first(markup, WIDE)).toMatchObject({ type: "BARCODE", feedBefore: 30, feedAfter: 20 });
+		expect(cost(markup, WIDE)).toBe(5);
+		expect(first("<barcode type=CODE128 margin-bottom=0>AB</barcode>", WIDE)).toMatchObject({ feedAfter: 0 });
+	});
+
+	it("reads a negative margin on a symbol as no room, since the printer draws it", () => {
+		expect(first("<pdf417 margin=-30>x</pdf417>", WIDE)).toMatchObject({
+			type: "PDF417",
+			feedBefore: 0,
+			feedAfter: 0,
+		});
+		expect(first("<pdf417 margin=-30>x</pdf417>", WIDE)).not.toHaveProperty("insetLeft");
+	});
+
+	it("adds a symbol's pad to its margin, since it has no border to pad inside", () => {
+		expect(first("<qr margin-top=6 pad-top=6>x</qr>", WIDE)).toMatchObject({ feedBefore: 12 });
+	});
+
+	it("refuses a symbol whose margins leave too little paper for it", () => {
+		const thrown = refusal(() => run("<qr margin=0,240>x</qr>", WIDE));
+
+		expect(thrown.message).toMatch(/its margins take 480 more/);
+	});
+
+	it("refuses an image whose side room leaves none of the paper to print it on", () => {
+		// Ten columns are 120 dots, all of which 60 a side takes.
+		const thrown = refusal(() => run("x\n<image margin=6,60>framed</image>"));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 2, column: 1, detail: "margin" } });
+		expect(thrown.message).toBe(
+			"This <image> takes 120 dots of room beside it, which leaves nothing of the 120 dots this device's paper has. Take room off its sides.",
+		);
+	});
+
+	it("refuses a block whose side room leaves none of the width it is offered", () => {
+		expect(refusal(() => run("<box margin=0,60>\nA\n</box>")).message).toBe(
+			"This <box> takes 120 dots of room beside it, which leaves nothing of the 120 dots this device's paper has. Take room off its sides.",
+		);
+		// Inside a box with its 1-dot border and 6-dot pad, 106 of the 120 dots are left to offer.
+		const nested = refusal(() => run("<box>\n<hr margin=0,53>\n</box>"));
+		expect(nested).toMatchObject({ code: "invalid_attribute", details: { line: 2, column: 1, detail: "margin" } });
+		expect(nested.message).toMatch(
+			/<hr> takes 106 dots of room beside it, which leaves nothing of the 106 dots it is offered/,
+		);
+		expect(() => run("<box>\n<hr margin=0,52>\n</box>")).not.toThrow();
+	});
+
+	it("refuses a box whose border and pad leave none of its width for what it holds", () => {
+		// Ten columns are 120 dots, and a single border takes one of them a side.
+		const thrown = refusal(() => run("<box pad=0,59>\nA\n</box>"));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 1, column: 1, detail: "pad" } });
+		expect(thrown.message).toBe(
+			"This <box> takes 120 dots of border and pad beside its content, which leaves nothing of the 120 dots it is wide. Take pad off its sides.",
+		);
+		expect(() => run("<box pad=0,58>\nA\n</box>")).not.toThrow();
+	});
+
+	it("refuses a box whose margin and pad together leave nothing for what it holds", () => {
+		// The margin leaves the box 60 dots, and its border and pad take all of them.
+		expect(refusal(() => run("<box margin=0,30 pad=0,29>\nA\n</box>")).message).toBe(
+			"This <box> takes 60 dots of border and pad beside its content, which leaves nothing of the 60 dots it is wide. Take pad off its sides.",
+		);
+		expect(() => run("<box margin=0,30 pad=0,28>\nA\n</box>")).not.toThrow();
+	});
+
+	it("refuses a table whose pad leaves a cell nothing for what it holds", () => {
+		// Inside the 1-dot border 118 dots are left, 59 for each of the two columns.
+		const table = (pad: number) => `<table pad=0,${pad}>\n<row><cell>A</cell><cell>B</cell></row>\n</table>`;
+		const thrown = refusal(() => run(table(30)));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line: 1, column: 1, detail: "pad" } });
+		expect(thrown.message).toBe(
+			"This <table> takes 60 dots of pad beside each cell's content, which leaves nothing of the 59 dots its narrowest column has. Take pad off its sides.",
+		);
+		expect(() => run(table(29))).not.toThrow();
+	});
+
+	it("leaves a block whose pad is not written to the half cell it pads by, however narrow", () => {
+		const cells = "<cell>A</cell>".repeat(12);
+
+		expect(() => run(`<table>\n<row>${cells}</row>\n</table>`)).not.toThrow();
+		expect(() => run("<box width=10>\nA\n</box>")).not.toThrow();
+	});
+
+	it("trims an image on a line of its own down to its ink, and sends the dots that are left", () => {
+		const directive = first("<image margin=-30>framed</image>");
+
+		expect(directive).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE", widthDots: 104, heightDots: 40 },
+			feedBefore: 0,
+			// A bottom that is set, even to a trim, replaces the feed on to the next whole line.
+			feedAfter: 0,
+		});
+		expect(cost("<image margin=-30>framed</image>")).toBe(2);
+	});
+
+	it("prints an image with side margins as a share of the paper they leave", () => {
+		expect(first("<image margin=6,12>narrow</image>")).toMatchObject({
+			type: "IMAGE",
+			source: { kind: "INLINE", widthDots: 96, heightDots: 48 },
+			feedBefore: 6,
+			feedAfter: 6,
+			insetLeft: 12,
+			insetRight: 12,
+		});
+	});
+
+	it.each([
+		["<text font=mono>x <text font=a margin-left=6>y</text></text>", "<text font=mono>x <text font=a>y</text></text>"],
+		["<text font=a margin-left=6>x</text> <image>icon</image>", "<text font=a>x</text> <image>icon</image>"],
+	])("draws the room around the printer's own text on a line drawn as a picture: %s", (roomy, plain) => {
+		const drawn = first(roomy);
+
+		expect(drawn).toMatchObject({ type: "IMAGE", source: { kind: "INLINE" } });
+		expect(drawn).not.toEqual(first(plain));
+	});
+
+	it.each([
+		["<text font=a margin-left=6>a</text>", 1, 14, "margin-left"],
+		["<list>\n<item><text font=b pad=6>a</text></item>\n</list>", 2, 20, "pad"],
+		["<text font=a margin-bottom=6><text font=mono>a</text>\nb</text>", 1, 14, "margin-bottom"],
+	])("refuses room around the printer's own text on a line it prints as characters: %s", (markup, line, column, name) => {
+		const thrown = refusal(() => run(markup));
+
+		expect(thrown).toMatchObject({ code: "invalid_attribute", details: { line, column, detail: name } });
+		expect(thrown.message).toBe(
+			`<text> ${name} applies to a stored font, or to the printer's own on a line drawn as a picture, not to text the printer prints as characters`,
+		);
 	});
 });
 

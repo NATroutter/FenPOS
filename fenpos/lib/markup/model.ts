@@ -1,5 +1,7 @@
 import type { ImageRaster } from "@/lib/assets/dither";
 import type { Align, BarcodeSystem, Font } from "@/lib/domain/enums";
+import type { Placement } from "@/lib/markup/placement";
+import type { Sides } from "@/lib/markup/spacing";
 
 /**
  * The render model: one line of a request's `data`, parsed.
@@ -142,15 +144,29 @@ export type Directive =
 	 */
 	| { kind: "RULE"; character: string; sourceColumn: number }
 	/** A QR code. `size` is the module size in dots, 1-16. */
-	| { kind: "QR"; content: string; size: number; heightLines: number; widthDots: number; sourceColumn: number }
+	| {
+			kind: "QR";
+			content: string;
+			size: number;
+			heightLines: number;
+			/** The symbol's own height, without the feeds `heightLines` adds to it. */
+			heightDots: number;
+			widthDots: number;
+			sourceColumn: number;
+			/** The feeds and insets around it, which heightLines already counts. */
+			placement: Placement;
+	  }
 	/** A linear barcode in one of the printer's supported symbologies. */
 	| {
 			kind: "BARCODE";
 			system: BarcodeSystem;
 			content: string;
 			heightLines: number;
+			/** The symbol's own height, without the feeds `heightLines` adds to it. */
+			heightDots: number;
 			widthDots: number;
 			sourceColumn: number;
+			placement: Placement;
 	  }
 	/**
 	 * A PDF417 stacked symbol. `errorLevel` is its error-correction level, 0-8.
@@ -166,8 +182,11 @@ export type Directive =
 			errorLevel: number;
 			columns: number;
 			heightLines: number;
+			/** The symbol's own height, without the feeds `heightLines` adds to it. */
+			heightDots: number;
 			widthDots: number;
 			sourceColumn: number;
+			placement: Placement;
 	  }
 	/**
 	 * A cash drawer kick on pin 2 or 5.
@@ -191,7 +210,15 @@ export type Directive =
 	 * 58mm printers behind a single agent. A dot count would print a logo that fits one of them and
 	 * overruns the other, which is the very problem storing the source image exists to avoid.
 	 */
-	| { kind: "IMAGE"; ref: string; widthPercent: number }
+	| {
+			kind: "IMAGE";
+			ref: string;
+			widthPercent: number;
+			/** Where its opening tag was written, so a refusal about the paper can point at it. */
+			sourceColumn: number;
+			/** The room the tag asked for, placed once the image's own height is known. */
+			spacing?: Sides;
+	  }
 	/**
 	 * A whole line the printer cannot draw, already drawn here into dots.
 	 *
@@ -202,9 +229,10 @@ export type Directive =
 	 *
 	 * `heightLines` is what it costs the line budget, rounded up from the raster's own height because
 	 * paper advances by whole lines. It is a compile-time figure like every other one here and does not
-	 * travel: the agent is handed a raster and prints exactly the dots it was given.
+	 * travel: the agent is handed a raster, prints exactly the dots it was given and feeds the paper
+	 * on to the next whole line of `LINE_PITCH_DOTS`.
 	 */
-	| { kind: "RASTER"; raster: ImageRaster; heightLines: number };
+	| { kind: "RASTER"; raster: ImageRaster; heightLines: number; placement: Placement };
 
 /** One parsed line. Alignment is a line property because ESC/POS justifies whole lines. */
 export interface Line {

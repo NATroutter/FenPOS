@@ -15,7 +15,7 @@ use fenpos_agent::link::codec::{self, MAX_FRAME_BYTES, ProtocolError};
 use fenpos_agent::link::frames::{
     AgentConfig, AgentFrame, CommandResult, ConfigSync, DeviceCommandKind, DeviceStatus, Hello,
     ImageSource, JobUpdate, JobsConfig, LogLine, PROTOCOL_VERSION, PortsResult, SerialPort,
-    ServerFrame, StatusReport, WireDirective,
+    ServerFrame, StatusReport, WireDirective, WireSpacing,
 };
 use fenpos_agent::print::settings::{AgentSettings, JobSettings};
 use std::time::Duration;
@@ -279,7 +279,8 @@ fn decodes_a_qr_directive() {
     assert_eq!(
         WireDirective::Qr {
             content: "https://x.test".into(),
-            size: 6
+            size: 6,
+            spacing: WireSpacing::DEFAULT
         },
         parsed
     );
@@ -293,7 +294,8 @@ fn decodes_a_barcode_directive() {
     assert_eq!(
         WireDirective::Barcode {
             system: BarcodeSystem::Ean13,
-            content: "4006381333931".into()
+            content: "4006381333931".into(),
+            spacing: WireSpacing::DEFAULT
         },
         parsed
     );
@@ -308,7 +310,8 @@ fn decodes_a_pdf417_directive() {
         WireDirective::Pdf417 {
             content: "ORDER-42".into(),
             error_level: 0,
-            columns: 5
+            columns: 5,
+            spacing: WireSpacing::DEFAULT
         },
         parsed
     );
@@ -374,10 +377,13 @@ fn decodes_an_image_naming_a_synced_raster() {
             .unwrap();
 
     assert_eq!(
-        WireDirective::Image(ImageSource::Ref {
-            name: "logo".into(),
-            width_dots: 384
-        }),
+        WireDirective::Image {
+            source: ImageSource::Ref {
+                name: "logo".into(),
+                width_dots: 384
+            },
+            spacing: WireSpacing::DEFAULT
+        },
         parsed
     );
 }
@@ -386,11 +392,15 @@ fn decodes_an_image_naming_a_synced_raster() {
 fn decodes_an_image_carrying_its_own_dots() {
     let parsed = directive(&inline_image(16, 2, DOTS)).unwrap();
 
-    let WireDirective::Image(ImageSource::Inline {
-        width_dots,
-        height_dots,
-        data,
-    }) = parsed
+    let WireDirective::Image {
+        source:
+            ImageSource::Inline {
+                width_dots,
+                height_dots,
+                data,
+            },
+        ..
+    } = parsed
     else {
         panic!("expected an inline image, got {parsed:?}");
     };
@@ -414,6 +424,154 @@ fn refuses_inline_dots_that_do_not_fill_the_stated_rectangle() {
     );
 }
 
+/// A field this agent does not know is read as if it were absent. That is what lets a newer
+/// server add a field to a directive without an older agent failing the job over it.
+#[test]
+fn reads_a_field_it_does_not_know_as_absent() {
+    let extended = directive(
+        r#"{"type":"IMAGE","source":{"kind":"REF","ref":"logo","widthDots":384},"feedBefore":12,"someLaterField":7}"#,
+    )
+    .unwrap();
+    let known = directive(
+        r#"{"type":"IMAGE","source":{"kind":"REF","ref":"logo","widthDots":384},"feedBefore":12}"#,
+    )
+    .unwrap();
+    assert_eq!(known, extended);
+}
+
+#[test]
+fn reads_the_spacing_an_image_carries() {
+    let parsed = directive(
+        r#"{"type":"IMAGE","source":{"kind":"REF","ref":"logo","widthDots":384},"feedBefore":12,"feedAfter":18,"insetLeft":24,"insetRight":36}"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        WireDirective::Image {
+            source: ImageSource::Ref {
+                name: "logo".into(),
+                width_dots: 384
+            },
+            spacing: WireSpacing {
+                before: 12,
+                after: Some(18),
+                left: 24,
+                right: 36
+            }
+        },
+        parsed
+    );
+}
+
+/// An older server sends none of the spacing fields, and its jobs print as they always did.
+#[test]
+fn reads_missing_spacing_as_the_default() {
+    for json in [
+        r#"{"type":"IMAGE","source":{"kind":"REF","ref":"logo","widthDots":384}}"#,
+        r#"{"type":"QR","content":"x","size":6}"#,
+        r#"{"type":"BARCODE","system":"EAN13","content":"4006381333931"}"#,
+        r#"{"type":"PDF417","content":"x","errorLevel":1,"columns":3}"#,
+    ] {
+        let parsed = directive(json).unwrap();
+        let spacing = match parsed {
+            WireDirective::Image { spacing, .. }
+            | WireDirective::Qr { spacing, .. }
+            | WireDirective::Barcode { spacing, .. }
+            | WireDirective::Pdf417 { spacing, .. } => spacing,
+            other => panic!("expected a spaced directive, got {other:?}"),
+        };
+        assert_eq!(WireSpacing::DEFAULT, spacing, "{json}");
+        assert_eq!(None, spacing.after);
+    }
+}
+
+#[test]
+fn reads_the_spacing_every_symbol_carries() {
+    let spacing = WireSpacing {
+        before: 1,
+        after: Some(2),
+        left: 3,
+        right: 4,
+    };
+    let fields = r#""feedBefore":1,"feedAfter":2,"insetLeft":3,"insetRight":4"#;
+    assert_eq!(
+        WireDirective::Qr {
+            content: "x".into(),
+            size: 6,
+            spacing
+        },
+        directive(&format!(
+            r#"{{"type":"QR","content":"x","size":6,{fields}}}"#
+        ))
+        .unwrap()
+    );
+    assert_eq!(
+        WireDirective::Barcode {
+            system: BarcodeSystem::Ean13,
+            content: "4006381333931".into(),
+            spacing
+        },
+        directive(&format!(
+            r#"{{"type":"BARCODE","system":"EAN13","content":"4006381333931",{fields}}}"#
+        ))
+        .unwrap()
+    );
+    assert_eq!(
+        WireDirective::Pdf417 {
+            content: "x".into(),
+            error_level: 1,
+            columns: 3,
+            spacing
+        },
+        directive(&format!(
+            r#"{{"type":"PDF417","content":"x","errorLevel":1,"columns":3,{fields}}}"#
+        ))
+        .unwrap()
+    );
+}
+
+/// A feed is at most a margin and a pad added, and a print area wider than any raster is not an
+/// inset.
+#[test]
+fn refuses_spacing_outside_what_a_job_can_ask_for() {
+    let image = |fields: &str| {
+        format!(
+            r#"{{"type":"IMAGE","source":{{"kind":"REF","ref":"logo","widthDots":384}},{fields}}}"#
+        )
+    };
+    assert_eq!(
+        "field 'feedBefore' must be 0..480, got 481",
+        directive(&image(r#""feedBefore":481"#))
+            .unwrap_err()
+            .message
+    );
+    assert!(directive(&image(r#""feedBefore":480"#)).is_ok());
+    assert_eq!(
+        "field 'feedAfter' must be 0..480, got -1",
+        directive(&image(r#""feedAfter":-1"#)).unwrap_err().message
+    );
+    assert_eq!(
+        "field 'insetLeft' must be 0..4096, got 4097",
+        directive(&image(r#""insetLeft":4097"#))
+            .unwrap_err()
+            .message
+    );
+    assert_eq!(
+        "field 'insetRight' must be a number",
+        directive(&image(r#""insetRight":"x""#))
+            .unwrap_err()
+            .message
+    );
+    // Null is how a serializer may spell absent, and reads as absent.
+    assert_eq!(
+        WireSpacing::DEFAULT,
+        match directive(&image(r#""feedAfter":null"#)).unwrap() {
+            WireDirective::Image { spacing, .. } => spacing,
+            other => panic!("{other:?}"),
+        }
+    );
+}
+
 /// A row is padded to a whole byte, so nine dots across is two bytes and not one and an eighth.
 #[test]
 fn counts_a_rows_padding_when_checking_the_rectangle() {
@@ -421,7 +579,11 @@ fn counts_a_rows_padding_when_checking_the_rectangle() {
 
     let parsed = directive(&inline_image(9, 2, two_rows_of_nine)).unwrap();
 
-    let WireDirective::Image(ImageSource::Inline { width_dots, .. }) = parsed else {
+    let WireDirective::Image {
+        source: ImageSource::Inline { width_dots, .. },
+        ..
+    } = parsed
+    else {
         panic!("expected an inline image, got {parsed:?}");
     };
     assert_eq!(9, width_dots);

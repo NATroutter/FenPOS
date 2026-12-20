@@ -6,14 +6,16 @@
 
 use fenpos_agent::encoding::escpos::{SymbolEncodingError, render};
 use fenpos_agent::enums::{Align, BarcodeSystem, Codepage, CutMode, Font, Linefeed};
-use fenpos_agent::markup::model::{Directive, Fill, Image, Line, Span, SpanStyle};
+use fenpos_agent::markup::model::{Directive, Fill, Image, Line, Spacing, Span, SpanStyle};
 
 const INITIALIZE: &[u8] = &[0x1B, 0x40];
 const SELECT_CP858: &[u8] = &[0x1B, 0x74, 0x13];
 const BOLD_ON: &[u8] = &[0x1B, 0x45, 0x01];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0x00];
-const CUT_FULL: &[u8] = &[0x1D, 0x56, 0x30];
-const CUT_PARTIAL: &[u8] = &[0x1D, 0x56, 0x31];
+/// `GS V 65 0` and `GS V 66 0`: function B, which feeds the last printed line past the blade
+/// before it cuts, so nothing printed above the cut ends up on the next receipt.
+const CUT_FULL: &[u8] = &[0x1D, 0x56, 0x41, 0x00];
+const CUT_PARTIAL: &[u8] = &[0x1D, 0x56, 0x42, 0x00];
 const CENTRE_JUSTIFY: &[u8] = &[0x1B, 0x61, 0x31];
 const DRAWER_PIN_2: &[u8] = &[0x1B, 0x70, 0x00, 0x19, 0xFA];
 const DRAWER_PIN_5: &[u8] = &[0x1B, 0x70, 0x01, 0x19, 0xFA];
@@ -536,7 +538,9 @@ fn refuses_a_pdf417_whose_length_would_wrap() {
 fn matches_recorded_bytes_for_plain_text() {
     assert_eq!(
         render_text("hi", Codepage::Cp858, Linefeed::Lf),
-        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 68 69 0A")
+        hex(
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 68 69 0A"
+        )
     );
 }
 
@@ -554,8 +558,8 @@ fn matches_recorded_bytes_for_every_style_field() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Crlf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 31 1B 45 01 1D 21 12 1B 2D 32 1B 61 32 1B 32 1D 42 01 61 \
-             1B 4D 30 1B 45 00 1D 21 00 1B 2D 31 1B 61 32 1B 32 1D 42 00 62 0D 0A"
+            "1B 40 1B 74 13 1B 4D 31 1B 45 01 1D 21 12 1B 2D 32 1B 61 32 1B 33 1E 1D 42 01 61 \
+             1B 4D 30 1B 45 00 1D 21 00 1B 2D 31 1B 61 32 1B 33 1E 1D 42 00 62 0D 0A"
         )
     );
 }
@@ -575,10 +579,10 @@ fn matches_recorded_bytes_for_size_extremes_and_font_b() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 77 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 \
-             1B 4D 30 1B 45 00 1D 21 07 1B 2D 30 1B 61 30 1B 32 1D 42 00 62 \
-             1B 4D 30 1B 45 00 1D 21 70 1B 2D 30 1B 61 30 1B 32 1D 42 00 63 \
-             1B 4D 31 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 01 64 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 77 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 \
+             1B 4D 30 1B 45 00 1D 21 07 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 62 \
+             1B 4D 30 1B 45 00 1D 21 70 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 63 \
+             1B 4D 31 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 01 64 0A"
         )
     );
 }
@@ -603,9 +607,9 @@ fn matches_recorded_bytes_for_a_feed_between_centred_lines() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 61 0A \
-             1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 0A 0A \
-             1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 62 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 61 0A \
+             1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 0A 0A \
+             1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 62 0A"
         )
     );
 }
@@ -617,7 +621,7 @@ fn matches_recorded_bytes_for_a_rule_under_crlf_and_none() {
     assert_eq!(
         ok(&[euro], Codepage::Cp858, Linefeed::Crlf, 5),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 32 1B 32 1D 42 00 \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 32 1B 33 1E 1D 42 00 \
              D5 D5 D5 D5 D5 0A"
         )
     );
@@ -626,7 +630,7 @@ fn matches_recorded_bytes_for_a_rule_under_crlf_and_none() {
     assert_eq!(
         ok(&[dash], Codepage::Cp858, Linefeed::None, 3),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 2D 2D 2D 0A"
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 2D 2D 2D 0A"
         )
     );
 }
@@ -642,7 +646,7 @@ fn matches_recorded_bytes_for_plain_text_after_a_rule() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 3),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 \
              2D 2D 2D 0A 78 0A"
         )
     );
@@ -657,7 +661,7 @@ fn matches_recorded_bytes_for_cuts_and_codepage_tables() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 10 1D 56 30")
+        hex("1B 40 1B 74 10 1D 56 41 00")
     );
     assert_eq!(
         ok(
@@ -669,7 +673,7 @@ fn matches_recorded_bytes_for_cuts_and_codepage_tables() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 0F 1D 56 31")
+        hex("1B 40 1B 74 0F 1D 56 42 00")
     );
 }
 
@@ -687,7 +691,7 @@ fn matches_recorded_bytes_for_text_followed_by_directives_on_one_line() {
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Crlf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 31 1B 32 1D 42 00 74 0D 0A \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 31 1B 33 1E 1D 42 00 74 0D 0A \
              1B 61 31 1D 28 6B 04 00 31 41 30 00 1D 28 6B 03 00 31 43 04 1D 28 6B 03 00 31 45 31 \
              1D 28 6B 04 00 31 50 30 71 1D 28 6B 03 00 31 51 30 1B 70 00 19 FA"
         )
@@ -815,7 +819,7 @@ fn matches_recorded_bytes_for_every_barcode_symbology() {
                 Linefeed::Lf,
                 42
             ),
-            hex(&format!("{HEAD} {tail}")),
+            hex(&format!("{HEAD} {tail} 1B 4A 14")),
             "{system:?} {content}"
         );
     }
@@ -913,8 +917,244 @@ fn leaves_function_a_content_unbounded() {
         42,
     );
 
-    assert_eq!(output.len(), 424);
-    assert_eq!(output.last(), Some(&0x00));
+    assert_eq!(output.len(), 427);
+    assert!(output.ends_with(&[0x00, 0x1B, 0x4A, 0x14]));
+}
+
+// -------------------------------------------------------------------------
+// Line pitch
+// -------------------------------------------------------------------------
+
+/// The pitch every text line advances by, which the server's line budget and preview assume.
+const PITCH: &[u8] = &[0x1B, 0x33, 30];
+
+fn feed_dots(dots: u8) -> [u8; 3] {
+    [0x1B, 0x4A, dots]
+}
+
+/// What follows the dots of a blank raster eight dots wide and `height` dots tall.
+fn after_raster(height: u32) -> Vec<u8> {
+    let width = 8;
+    let dots = vec![0x00; height as usize];
+    let output = ok(
+        &[directive_line(Align::Left, image(width, height, &dots))],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+    let header = 8;
+    let start = index_of(&output, &[0x1D, b'v', b'0']).expect("a raster command");
+    output[start + header + height as usize..].to_vec()
+}
+
+/// The printer's own default spacing differs between models, so the pitch is stated outright.
+#[test]
+fn sets_the_line_pitch_explicitly_instead_of_the_printer_default() {
+    let output = render_text("hi", Codepage::Cp858, Linefeed::Lf);
+
+    assert!(contains(&output, PITCH));
+    assert!(
+        !contains(&output, &[0x1B, 0x32]),
+        "ESC 2 is the printer default"
+    );
+}
+
+#[test]
+fn restates_the_pitch_in_a_feeds_preamble() {
+    let output = ok(
+        &[directive_line(Align::Left, Directive::feed(2).unwrap())],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    assert!(output.ends_with(&[0x1B, 0x33, 30, 0x1D, 0x42, 0x00, 0x0A, 0x0A]));
+}
+
+/// A raster advances the paper by exactly its own height, so it is fed on to the next whole
+/// line, the same paper the server charged it and the preview drew it on.
+#[test]
+fn feeds_a_raster_on_to_the_next_whole_line() {
+    assert_eq!(after_raster(24), feed_dots(6));
+    assert_eq!(after_raster(1), feed_dots(29));
+    assert_eq!(after_raster(31), feed_dots(29));
+    assert_eq!(after_raster(59), feed_dots(1));
+}
+
+#[test]
+fn feeds_nothing_after_a_raster_that_ends_on_a_whole_line() {
+    assert_eq!(after_raster(30), Vec::<u8>::new());
+    assert_eq!(after_raster(90), Vec::<u8>::new());
+}
+
+/// A barcode is always 100 dots tall, so it is always fed the 20 dots to the next whole line.
+#[test]
+fn feeds_a_barcode_on_to_the_next_whole_line() {
+    let output = ok(
+        &[directive_line(
+            Align::Left,
+            barcode(BarcodeSystem::Code39, "FENPOS"),
+        )],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    assert!(output.ends_with(&feed_dots(20)));
+}
+
+// -------------------------------------------------------------------------
+// Spacing a job asks for around a block
+// -------------------------------------------------------------------------
+
+fn spaced(directive: Directive, before: u16, after: Option<u16>) -> Directive {
+    directive.with_spacing(Spacing {
+        before,
+        after,
+        left: 0,
+        right: 0,
+    })
+}
+
+fn render_one(directive: Directive) -> Vec<u8> {
+    ok(
+        &[directive_line(Align::Left, directive)],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    )
+}
+
+#[test]
+fn feeds_before_and_after_a_raster_by_what_the_job_asked() {
+    assert_eq!(
+        render_one(spaced(image(8, 2, &[0xFF, 0x00]), 12, Some(5))),
+        hex("1B 40 1B 74 13 1B 4A 0C 1B 61 30 1D 76 30 00 01 00 02 00 FF 00 1B 4A 05")
+    );
+}
+
+/// A stated feed after the block replaces the rounding, which is how less than a whole line
+/// below it is possible at all.
+#[test]
+fn feeds_nothing_after_a_raster_when_the_job_asks_for_none() {
+    assert_eq!(
+        render_one(spaced(image(8, 2, &[0xFF, 0x00]), 0, Some(0))),
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 02 00 FF 00")
+    );
+}
+
+/// With no feed after it stated, the block still ends on a whole line, counted from the top of
+/// the feed before it.
+#[test]
+fn rounds_a_raster_with_a_feed_before_it_to_the_next_whole_line() {
+    let output = render_one(spaced(image(8, 2, &[0xFF, 0x00]), 12, None));
+
+    assert!(output.ends_with(&feed_dots(16)), "{output:02X?}");
+}
+
+/// `ESC J` carries one byte, so a longer advance is sent as several.
+#[test]
+fn splits_an_advance_longer_than_one_command_can_carry() {
+    let output = render_one(spaced(image(8, 1, &[0xFF]), 300, Some(510)));
+
+    assert!(contains(
+        &output,
+        &[0x1B, 0x4A, 0xFF, 0x1B, 0x4A, 0x2D, 0x1B, 0x61]
+    ));
+    assert!(output.ends_with(&[0x1B, 0x4A, 0xFF, 0x1B, 0x4A, 0xFF]));
+}
+
+/// A QR code and a PDF417 are never rounded, so with no feed after them stated nothing follows.
+#[test]
+fn feeds_around_a_qr_code_only_what_the_job_asked() {
+    let plain = render_one(qr("x", 6));
+    assert!(!contains(&plain, &[0x1B, 0x4A]));
+
+    let output = render_one(spaced(qr("x", 6), 9, Some(21)));
+    let print = [0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30];
+    assert!(contains(
+        &output,
+        &[0x1B, 0x40, 0x1B, 0x74, 0x13, 0x1B, 0x4A, 0x09, 0x1B, 0x61]
+    ));
+    assert!(output.ends_with(&[&print[..], &feed_dots(21)[..]].concat()));
+
+    let pdf = Directive::pdf417("x".to_string(), 1, 3).unwrap();
+    assert!(!contains(&render_one(pdf.clone()), &[0x1B, 0x4A]));
+    assert!(render_one(spaced(pdf, 0, Some(7))).ends_with(&feed_dots(7)));
+}
+
+#[test]
+fn feeds_after_a_barcode_what_the_job_asked_instead_of_the_rounding() {
+    let output = render_one(spaced(barcode(BarcodeSystem::Code39, "FENPOS"), 0, Some(3)));
+    assert!(output.ends_with(&[0x00, 0x1B, 0x4A, 0x03]), "{output:02X?}");
+}
+
+/// The print area is narrowed with `GS L` and `GS W`, which `ESC a` then justifies inside, and
+/// put back to the whole paper as soon as the block is printed.
+#[test]
+fn insets_a_block_by_narrowing_the_print_area_and_restores_it() {
+    let inset = qr("x", 6).with_spacing(Spacing {
+        before: 0,
+        after: None,
+        left: 24,
+        right: 36,
+    });
+    let output = ok(
+        &[directive_line(Align::Center, inset), bold_line("a")],
+        Codepage::Cp858,
+        Linefeed::Lf,
+        42,
+    );
+
+    // 42 columns are 504 dots: 504 - 24 - 36 = 444 = 0x01BC. A print area wider than the
+    // paper is clamped by the printer to all of it, which is its default.
+    let narrow = [
+        0x1D, 0x4C, 0x18, 0x00, 0x1D, 0x57, 0xBC, 0x01, 0x1B, 0x61, 0x31,
+    ];
+    let restore = [0x1D, 0x4C, 0x00, 0x00, 0x1D, 0x57, 0xFF, 0xFF];
+    let at = index_of(&output, &narrow).expect("the narrowed area before the symbol");
+    let back = index_of(&output, &restore).expect("the whole paper after the symbol");
+    let print = index_of(&output, &[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]).unwrap();
+    assert!(at < print && print < back);
+    assert!(back < index_of(&output, &[b'a', 0x0A]).unwrap());
+}
+
+#[test]
+fn leaves_the_print_area_alone_when_nothing_is_inset() {
+    for directive in [
+        qr("x", 6),
+        barcode(BarcodeSystem::Code39, "FENPOS"),
+        image(8, 1, &[0xFF]),
+    ] {
+        let output = render_one(spaced(directive, 4, Some(4)));
+        assert!(!contains(&output, &[0x1D, 0x4C]), "{output:02X?}");
+        assert!(!contains(&output, &[0x1D, 0x57]), "{output:02X?}");
+    }
+}
+
+#[test]
+fn insets_an_image_and_a_barcode_the_same_way() {
+    let inset = Spacing {
+        before: 0,
+        after: None,
+        left: 12,
+        right: 0,
+    };
+    for directive in [
+        image(8, 1, &[0xFF]).with_spacing(inset),
+        barcode(BarcodeSystem::Code39, "FENPOS").with_spacing(inset),
+    ] {
+        let output = render_one(directive);
+        // 504 - 12 = 492 = 0x01EC.
+        assert!(contains(
+            &output,
+            &[0x1D, 0x4C, 0x0C, 0x00, 0x1D, 0x57, 0xEC, 0x01]
+        ));
+        assert!(contains(
+            &output,
+            &[0x1D, 0x4C, 0x00, 0x00, 0x1D, 0x57, 0xFF, 0xFF]
+        ));
+    }
 }
 
 #[test]
@@ -929,7 +1169,7 @@ fn matches_recorded_bytes_for_images() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 31 1D 76 30 00 02 00 03 00 80 00 80 00 80 00")
+        hex("1B 40 1B 74 13 1B 61 31 1D 76 30 00 02 00 03 00 80 00 80 00 80 00 1B 4A 1B")
     );
     assert_eq!(
         ok(
@@ -938,7 +1178,7 @@ fn matches_recorded_bytes_for_images() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 32 1D 76 30 00 02 00 02 00 80 01 00 FF")
+        hex("1B 40 1B 74 13 1B 61 32 1D 76 30 00 02 00 02 00 80 01 00 FF 1B 4A 1C")
     );
 }
 
@@ -956,7 +1196,7 @@ fn clears_set_bits_in_the_padding() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 02 00 02 00 FF 80 00 00")
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 02 00 02 00 FF 80 00 00 1B 4A 1C")
     );
     assert_eq!(
         ok(
@@ -965,7 +1205,7 @@ fn clears_set_bits_in_the_padding() {
             Linefeed::Lf,
             42
         ),
-        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 01 00 E0")
+        hex("1B 40 1B 74 13 1B 61 30 1D 76 30 00 01 00 01 00 E0 1B 4A 1D")
     );
 }
 
@@ -980,7 +1220,7 @@ fn matches_recorded_bytes_for_a_drawer_pulse_between_bold_lines() {
     assert_eq!(
         ok(&lines, Codepage::Cp858, Linefeed::Lf, 42),
         hex(
-            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 0A \
+            "1B 40 1B 74 13 1B 4D 30 1B 45 01 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 0A \
              1B 70 00 19 FA 62 0A"
         )
     );
@@ -992,7 +1232,7 @@ fn matches_recorded_bytes_for_unmappable_text() {
     assert_eq!(
         render_text("a😀b€", Codepage::Cp437, Linefeed::None),
         hex(
-            "1B 40 1B 74 00 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 3F 62 3F"
+            "1B 40 1B 74 00 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 3F 62 3F"
         )
     );
 }
@@ -1010,7 +1250,7 @@ fn ignores_unresolved_fills() {
 
     assert_eq!(
         ok(&[line], Codepage::Cp858, Linefeed::Lf, 42),
-        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 32 1D 42 00 61 0A")
+        hex("1B 40 1B 74 13 1B 4D 30 1B 45 00 1D 21 00 1B 2D 30 1B 61 30 1B 33 1E 1D 42 00 61 0A")
     );
 }
 
@@ -1025,6 +1265,7 @@ fn refuses_a_qr_module_size_the_command_cannot_take() {
         Directive::Qr {
             content: "x".to_string(),
             size: 17,
+            spacing: Spacing::DEFAULT,
         },
     )]);
 
@@ -1042,6 +1283,7 @@ fn refuses_pdf417_settings_the_command_cannot_take() {
             content: "x".to_string(),
             error_level: 9,
             columns: 31,
+            spacing: Spacing::DEFAULT,
         },
     )]);
     assert_eq!(
@@ -1055,6 +1297,7 @@ fn refuses_pdf417_settings_the_command_cannot_take() {
             content: "x".to_string(),
             error_level: 9,
             columns: 3,
+            spacing: Spacing::DEFAULT,
         },
     )]);
     assert_eq!(

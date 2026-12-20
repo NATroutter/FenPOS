@@ -46,8 +46,18 @@ export function fieldsFor(tag: string): InsertControl[] {
 	if (!attributes) {
 		return [];
 	}
-	return Object.entries(attributes).map(([name, spec]) => controlFor(name, spec));
+	// One side of a shorthand is the shorthand again with less in it, so the dialog offers the
+	// shorthand and leaves the four sides to markup written by hand.
+	return Object.entries(attributes)
+		.filter(([, spec]) => spec.sideOf === undefined)
+		.map(([name, spec]) => controlFor(name, spec));
 }
+
+/**
+ * The longest a shorthand can be written: four values of four characters, and a comma and a space
+ * between each, since the shorthand may be quoted with spaces after its commas.
+ */
+const SIDES_MAX_LENGTH = 4 * 4 + 3 * 2;
 
 /**
  * Whether a control is worth showing beside the answers already given.
@@ -95,6 +105,8 @@ function controlFor(name: string, spec: AttributeSpec): InsertControl {
 			return { ...common, kind: "number", min: spec.min, max: spec.max };
 		case "char":
 			return { ...common, kind: "char" };
+		case "sides":
+			return { ...common, kind: "text", maxLength: SIDES_MAX_LENGTH };
 		case "text":
 			return spec.names === "font"
 				? { ...common, kind: "font", maxLength: spec.maxLength }

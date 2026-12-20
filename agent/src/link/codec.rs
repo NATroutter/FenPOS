@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 
 use super::frames::{
     AgentConfig, AgentFrame, AssetRaster, ConfigSync, DeviceCommandKind, DeviceConfig, ImageSource,
-    JobsConfig, ServerFrame, Welcome, WireDirective, WireJob, WireLine, WireSpan,
+    JobsConfig, ServerFrame, Welcome, WireDirective, WireJob, WireLine, WireSpacing, WireSpan,
 };
 use super::instant;
 use crate::enums::{
@@ -536,6 +536,7 @@ pub fn read_directive(directive: &Value) -> Result<WireDirective> {
         "QR" => Ok(WireDirective::Qr {
             content: require_ascii_content(directive, MAX_QR_CHARS)?.to_owned(),
             size: require_bounded_int(directive, "size", 1, 16)? as u8,
+            spacing: read_spacing(directive)?,
         }),
         "BARCODE" => {
             let system = require_enum(
@@ -554,6 +555,7 @@ pub fn read_directive(directive: &Value) -> Result<WireDirective> {
             Ok(WireDirective::Barcode {
                 system,
                 content: require_content(directive, max)?.to_owned(),
+                spacing: read_spacing(directive)?,
             })
         }
         // The column count is bounded 1..30 rather than 0..30: zero is what the printer reads
@@ -563,10 +565,42 @@ pub fn read_directive(directive: &Value) -> Result<WireDirective> {
             content: require_ascii_content(directive, MAX_PDF417_CHARS)?.to_owned(),
             error_level: require_bounded_int(directive, "errorLevel", 0, 8)? as u8,
             columns: require_bounded_int(directive, "columns", 1, 30)? as u8,
+            spacing: read_spacing(directive)?,
         }),
         "DRAWER" => Ok(WireDirective::Drawer(require_drawer_pin(directive)?)),
-        "IMAGE" => read_image(require_object(directive, "source")?).map(WireDirective::Image),
+        "IMAGE" => Ok(WireDirective::Image {
+            source: read_image(require_object(directive, "source")?)?,
+            spacing: read_spacing(directive)?,
+        }),
         other => refuse(format!("unknown directive type '{other}'")),
+    }
+}
+
+/// The most a job may feed on one side of a block: a margin and a pad of 240 dots each, added.
+/// More than one `ESC J` carries, so the renderer sends it as several.
+pub const MAX_FEED_DOTS: i32 = 480;
+
+/// Reads the room a job asks for around a block. Every field may be absent.
+///
+/// The insets are bounded to the widest raster, past which they could not be taking anything off
+/// a real print area.
+fn read_spacing(directive: &Fields) -> Result<WireSpacing> {
+    Ok(WireSpacing {
+        before: optional_bounded_int(directive, "feedBefore", 0, MAX_FEED_DOTS)?.unwrap_or(0)
+            as u16,
+        after: optional_bounded_int(directive, "feedAfter", 0, MAX_FEED_DOTS)?
+            .map(|dots| dots as u16),
+        left: optional_bounded_int(directive, "insetLeft", 0, MAX_RASTER_WIDTH_DOTS as i32)?
+            .unwrap_or(0) as u16,
+        right: optional_bounded_int(directive, "insetRight", 0, MAX_RASTER_WIDTH_DOTS as i32)?
+            .unwrap_or(0) as u16,
+    })
+}
+
+fn optional_bounded_int(parent: &Fields, field: &str, min: i32, max: i32) -> Result<Option<i32>> {
+    match parent.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => require_bounded_int(parent, field, min, max).map(Some),
     }
 }
 
