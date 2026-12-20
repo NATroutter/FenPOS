@@ -53,8 +53,11 @@ export function fieldsFor(tag: string): InsertControl[] {
 		.map(([name, spec]) => controlFor(name, spec));
 }
 
-/** The longest a shorthand can be written: four values of four characters and the commas between. */
-const SIDES_MAX_LENGTH = 4 * 4 + 3;
+/**
+ * The longest a shorthand can be written: four values of four characters, and a comma and a space
+ * between each, since the shorthand may be quoted with spaces after its commas.
+ */
+const SIDES_MAX_LENGTH = 4 * 4 + 3 * 2;
 
 /**
  * Whether a control is worth showing beside the answers already given.

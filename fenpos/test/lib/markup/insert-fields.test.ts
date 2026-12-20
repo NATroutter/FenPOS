@@ -40,6 +40,12 @@ describe("fieldsFor", () => {
 		expect(title).toEqual({ name: "title", label: "Title", required: false, kind: "text", maxLength: 64 });
 	});
 
+	it("leaves room in a shorthand's box for four of its widest values, a comma and a space between each", () => {
+		const margin = fieldsFor("qr").find((field) => field.name === "margin");
+
+		expect(margin).toMatchObject({ kind: "text", maxLength: "-240, -240, -240, -240".length });
+	});
+
 	/** Declaration order: a tag's table leads with the attribute that matters most. */
 	it("keeps the order the registry declares", () => {
 		expect(fieldsFor("chart").map((field) => field.name)).toEqual([
