@@ -148,7 +148,27 @@ const ASSET_SUMMARY_SCHEMA = {
 	required: ["name", "kind", "width", "height", "mimeType", "sourceUrl", "createdAt"],
 };
 
-/** One compiled line, as `POST /preview` reports it — see `CompiledLine` in `lib/jobs/preview.ts`. */
+/** One picture on a previewed line. See `PreviewPicture` in `lib/jobs/preview-blocks.ts`. */
+const PREVIEW_PICTURE_SCHEMA = {
+	type: "object",
+	properties: {
+		kind: {
+			type: "string",
+			enum: ["SYMBOL", "IMAGE", "RASTER"],
+			description: "A code, an image, or anything else drawn as dots, such as a chart or a bar.",
+		},
+		png: { type: "string", description: "A `data:image/png;base64,…` URI. Stretch it to the size below." },
+		widthDots: { type: "integer", description: "Printed width. One column of text is 12 dots." },
+		heightDots: { type: "integer", description: "Printed height. One line of text is 30 dots." },
+		feedBefore: { type: "integer", description: "Dots of blank paper above it." },
+		feedAfter: { type: "integer", description: "Dots of blank paper below it." },
+		insetLeft: { type: "integer", description: "Dots kept clear at the left edge of the paper." },
+		insetRight: { type: "integer", description: "Dots kept clear at the right edge of the paper." },
+	},
+	required: ["kind", "png", "widthDots", "heightDots", "feedBefore", "feedAfter", "insetLeft", "insetRight"],
+};
+
+/** One compiled line, as `POST /preview` reports it. See `PicturedLine` in `lib/jobs/preview.ts`. */
 const COMPILED_LINE_SCHEMA = {
 	type: "object",
 	properties: {
@@ -168,8 +188,13 @@ const COMPILED_LINE_SCHEMA = {
 				required: ["text", "bold", "underline", "invert", "widthMult", "heightMult"],
 			},
 		},
+		pictures: {
+			type: "array",
+			description: "What the line prints besides text, already drawn. Empty for a line of text.",
+			items: PREVIEW_PICTURE_SCHEMA,
+		},
 	},
-	required: ["align", "spans"],
+	required: ["align", "spans", "pictures"],
 };
 
 /** One thing wrong with a previewed receipt — see `PreviewFault` in `lib/jobs/preview.ts`. */

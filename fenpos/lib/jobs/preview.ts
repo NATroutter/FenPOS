@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import type { Codepage, Linefeed, UnsupportedPolicy } from "@/lib/domain/enums";
 import { ApiError } from "@/lib/errors";
 import { effectiveLimits } from "@/lib/jobs/limits";
+import { type PreviewPicture, previewPictures } from "@/lib/jobs/preview-blocks";
 import { logger } from "@/lib/logger";
 import {
 	type CompileLimits,
@@ -17,6 +18,7 @@ import {
 	readRequest,
 	requireDocumentWithinLimits,
 } from "@/lib/markup/compiler";
+import type { Line } from "@/lib/markup/model";
 import type { VariableContext } from "@/lib/markup/parser";
 import { resolveFonts } from "@/lib/markup/resolve-fonts";
 import { resolveImages } from "@/lib/markup/resolve-images";
@@ -63,6 +65,12 @@ export interface CompiledLine {
 	spans: { text: string; bold: boolean; underline: number; invert: boolean; widthMult: number; heightMult: number }[];
 }
 
+/** One compiled line with what it prints besides text, as the public endpoint reports it. */
+export interface PicturedLine extends CompiledLine {
+	/** Symbols, images and drawn lines, already drawn. Empty for a line of text. */
+	pictures: PreviewPicture[];
+}
+
 /** What compiling produced: paper and its measurements, or everything wrong with it. */
 export interface CompiledPreview {
 	columns: number;
@@ -81,6 +89,11 @@ export interface CompiledPreview {
 	rasterBytes: number;
 	/** Printed lines charged to a `RASTER` directive — a configured face, or an image beside text. */
 	rasterLines: number;
+}
+
+/** A {@link CompiledPreview} whose lines carry their pictures. */
+export interface PicturedPreview extends CompiledPreview {
+	lines: PicturedLine[] | null;
 }
 
 /**
@@ -102,6 +115,8 @@ export interface PreviewWithContext {
 	settings: CompileSettings | null;
 	/** The limits `preview` was compiled under, or null if the device was never read. */
 	limits: CompileLimits | null;
+	/** The lines `preview.lines` was made from, one for one, or null unless it compiled. */
+	laidOut: Line[] | null;
 }
 
 /**
@@ -187,6 +202,7 @@ export async function compilePreviewWithContext(
 				request: null,
 				settings: null,
 				limits,
+				laidOut: null,
 			};
 		}
 
@@ -217,6 +233,7 @@ export async function compilePreviewWithContext(
 				request,
 				settings: null,
 				limits,
+				laidOut: null,
 			};
 		}
 
@@ -233,6 +250,7 @@ export async function compilePreviewWithContext(
 				request,
 				settings: null,
 				limits,
+				laidOut: null,
 			};
 		}
 
@@ -260,6 +278,7 @@ export async function compilePreviewWithContext(
 				request,
 				settings: null,
 				limits,
+				laidOut: null,
 			};
 		}
 
@@ -273,6 +292,7 @@ export async function compilePreviewWithContext(
 				// once `preview.errors` is non-empty.
 				settings: null,
 				limits,
+				laidOut: null,
 			};
 		}
 
@@ -314,6 +334,7 @@ export async function compilePreviewWithContext(
 			request,
 			settings,
 			limits,
+			laidOut,
 		};
 	} catch (error) {
 		const blank = {
@@ -327,35 +348,42 @@ export async function compilePreviewWithContext(
 		};
 
 		if (error instanceof ApiError) {
-			return { preview: { ...blank, errors: [faultOf(error)] }, request: null, settings: null, limits: null };
+			return {
+				preview: { ...blank, errors: [faultOf(error)] },
+				request: null,
+				settings: null,
+				limits: null,
+				laidOut: null,
+			};
 		}
 
 		logger.error("Preview failed", error);
 		return {
-			preview: {
-				...blank,
-				errors: [
-					{
-						code: "internal_error",
-						message: "Something went wrong. Check the server log.",
-						status: 500,
-						line: null,
-						column: null,
-					},
-				],
-			},
+			preview: { ...blank, errors: [INTERNAL_FAULT] },
 			request: null,
 			settings: null,
 			limits: null,
+			laidOut: null,
 		};
 	}
 }
+
+/** What a preview reports for a failure on this side, whose cause is in the server log. */
+const INTERNAL_FAULT: PreviewFault = {
+	code: "internal_error",
+	message: "Something went wrong. Check the server log.",
+	status: 500,
+	line: null,
+	column: null,
+};
 
 /**
  * Compiles a print body against a device and reports what it would print.
  *
  * The public half of {@link compilePreviewWithContext} — the same compile, minus the `request` and
- * `settings` an API caller has no use for and must not see leak into its JSON response.
+ * `settings` an API caller has no use for and must not see leak into its JSON response, and plus the
+ * pictures of everything that is not text. Those are the dots the printer receives, or the symbol it
+ * is told to draw, so a caller can show the whole receipt without a second renderer.
  *
  * **Pass the key's name whenever a key is asking.** A `CONTEXT` variable with source `API_KEY_NAME`
  * substitutes it, and `submitJob` supplies the real name on the print path, so a preview that left
@@ -372,8 +400,27 @@ export async function compilePreview(
 	deviceId: string,
 	body: unknown,
 	apiKeyName: string | null = null,
-): Promise<CompiledPreview> {
-	return (await compilePreviewWithContext(deviceId, body, apiKeyName)).preview;
+): Promise<PicturedPreview> {
+	const { preview, settings, laidOut } = await compilePreviewWithContext(deviceId, body, apiKeyName);
+	if (preview.lines === null || settings === null || laidOut === null) {
+		return { ...preview, lines: null };
+	}
+
+	try {
+		// One line at a time rather than `Promise.all`, as the panel does and for its reason: drawing
+		// an image can hold a whole decoded bitmap, and a receipt may name several.
+		const lines: PicturedLine[] = [];
+		for (const [index, line] of preview.lines.entries()) {
+			lines.push({ ...line, pictures: await previewPictures(laidOut[index], settings) });
+		}
+		return { ...preview, lines };
+	} catch (error) {
+		if (error instanceof ApiError) {
+			return { ...preview, lines: null, errors: [faultOf(error)] };
+		}
+		logger.error("Preview failed", error);
+		return { ...preview, lines: null, errors: [INTERNAL_FAULT] };
+	}
 }
 
 /**

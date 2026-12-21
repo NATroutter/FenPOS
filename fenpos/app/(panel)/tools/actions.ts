@@ -10,12 +10,13 @@ import type { Linefeed } from "@/lib/domain/enums";
 import { ApiError } from "@/lib/errors";
 import { submitJob } from "@/lib/jobs/dispatch";
 import { compilePreviewWithContext, faultOf } from "@/lib/jobs/preview";
+import { printedBlocks } from "@/lib/jobs/preview-blocks";
 import { sendRawWrite } from "@/lib/link/commands";
 import { logger } from "@/lib/logger";
 import { dotWidth, LINE_PITCH_DOTS, type SymbolSpec, symbolSvg } from "@/lib/markup/blocks";
-import { type CompileSettings, layOut, placeImage } from "@/lib/markup/compiler";
-import type { Directive, Line as ModelLine } from "@/lib/markup/model";
-import { type Placement, paperLines, placedLines } from "@/lib/markup/placement";
+import { type CompileSettings, layOut } from "@/lib/markup/compiler";
+import type { Line as ModelLine } from "@/lib/markup/model";
+import { type Placement, paperLines } from "@/lib/markup/placement";
 import { booleanSetting, integerSetting } from "@/lib/settings/settings-service";
 import type { VariableKind } from "@/lib/variables/definition";
 import { evaluateVariable, type Formatting, type PrintContext } from "@/lib/variables/evaluate";
@@ -299,105 +300,53 @@ function describe(line: ModelLine): string | null {
 }
 
 /**
- * Collects the blocks printed on a line, each drawn and sized as it will print.
+ * Shows the blocks printed on a line, each drawn and sized as it will print.
  *
- * A symbol's size is read off the directive rather than measured again, and an image's comes from
- * `imageGeometry`, the function the compiler charged the budget with. Measuring either a second
- * time would produce the same numbers today and would be a second place for them to come from
- * tomorrow, which is exactly the drift the shared measurement exists to prevent.
- *
- * In order, though nothing can currently exercise it: a block takes its element alone, so a line
- * holds at most one of these beside a drawer pulse.
+ * What prints and how big comes from `printedBlocks`, which the public preview endpoint reads too.
+ * Only the way it is shown is decided here: a symbol as an SVG, and widths as shares of the paper.
+ * The sheet measures across in columns and down in lines, and the two do not agree on what a dot
+ * is, so a share of the paper's *width* is the only figure that answers "does this fit".
  *
  * @param line the laid-out line
  * @param settings the compile settings, carrying the paper width and what the pre-pass resolved
  * @returns its blocks, in the order they appear
  * @throws SymbolEncodeError if the encoder refuses content it has already measured, which would
  *         mean this module and the parser disagree about what a symbol is
- * @throws Error if an image reference was never resolved, which would mean the same of the pre-pass
  */
 async function blocksOf(line: ModelLine, settings: CompileSettings): Promise<PreviewBlock[]> {
 	const paperDots = dotWidth(settings.columns);
 	const blocks: PreviewBlock[] = [];
 
-	for (const directive of line.directives) {
-		const measured = measuredSymbol(directive);
-		if (measured !== null) {
+	for (const block of await printedBlocks(line, settings)) {
+		const { heightLines } = block;
+		const room = roomOf(block.heightDots, block.placement, paperDots);
+		if (block.kind === "SYMBOL") {
 			blocks.push({
 				kind: "SYMBOL",
-				spec: measured.spec,
-				svg: symbolSvg(measured.spec),
-				heightLines: measured.heightLines,
-				inkedLines: measured.heightDots / LINE_PITCH_DOTS,
-				widthFraction: measured.widthDots / paperDots,
-				...roomOf(measured.heightDots, measured.placement, paperDots),
+				spec: block.spec,
+				svg: symbolSvg(block.spec),
+				heightLines,
+				inkedLines: block.heightDots / LINE_PITCH_DOTS,
+				widthFraction: block.widthDots / paperDots,
+				...room,
 			});
-		} else if (directive.kind === "IMAGE") {
-			blocks.push(await drawnImage(directive, settings));
-		} else if (directive.kind === "RASTER") {
-			blocks.push({
-				kind: "RASTER",
-				png: await rasterToPngDataUrl(directive.raster),
-				heightLines: directive.heightLines,
-				inkedLines: directive.raster.heightDots / LINE_PITCH_DOTS,
-				widthFraction: 1,
-				...roomOf(directive.raster.heightDots, directive.placement, paperDots),
-			});
+			continue;
+		}
+
+		const png = await rasterToPngDataUrl(block.raster);
+		// The raster's own height rather than the geometry's, though `images.test.ts` pins them to
+		// each other against jimp's resize: if they ever came apart, drawing the dots that exist is
+		// what would make it visible instead of quietly squashing them into what was charged.
+		const inkedLines = block.raster.heightDots / LINE_PITCH_DOTS;
+		if (block.kind === "IMAGE") {
+			const widthFraction = block.raster.widthDots / paperDots;
+			blocks.push({ kind: "IMAGE", ref: block.ref, png, heightLines, inkedLines, widthFraction, ...room });
+		} else {
+			blocks.push({ kind: "RASTER", png, heightLines, inkedLines, widthFraction: 1, ...room });
 		}
 	}
 
 	return blocks;
-}
-
-/**
- * Draws one image as the dots it will print, at the size the compiler charged for them.
- *
- * **Every raster here is one the print path produced or would produce.** A URL, and a stored image
- * at any width other than the paper's own, were dithered by the pre-pass and are already in
- * `settings.images` — the very rasters that will ride inside the job, so the preview cannot show
- * different dots from the ones that are sent. Everything left is a stored image at the paper's own
- * width, whose dots do not travel with the job because they went to the agent with its device
- * configuration; `rasterFor` is what produced those, and it is memoised by asset revision and width,
- * so asking it again here is a map lookup on any agent that has connected since.
- *
- * The width is taken from the dot geometry rather than from the preview's own scales. The sheet
- * measures across in columns and down in lines, and the two do not agree on what a dot is, so a
- * share of the paper's *width* is the only figure that answers "does this fit across my 32 columns".
- *
- * Its room comes from `placeImage`, which the compiler placed the image with, and a negative margin
- * has already trimmed the dots it hands back, so what is drawn is what is sent.
- *
- * @param directive the image, with the share of the paper it prints at and the room around it
- * @param settings the compile settings, carrying the paper width and what the pre-pass resolved
- * @returns the image as the preview draws it
- * @throws Error if the reference was never resolved, which the compile above would already have
- *         failed on: `resolveImages` must run first
- */
-async function drawnImage(
-	directive: Extract<Directive, { kind: "IMAGE" }>,
-	settings: CompileSettings,
-): Promise<PreviewImage> {
-	const ref = directive.ref;
-	if (!settings.images.has(ref)) {
-		throw new Error(`The image '${ref}' was not resolved before previewing; resolveImages must run first`);
-	}
-
-	const placed = placeImage(directive, settings);
-	const paperDots = dotWidth(settings.columns);
-	const raster = placed.raster ?? (await rasterFor(ref, placed.widthDots));
-
-	return {
-		kind: "IMAGE",
-		ref,
-		png: await rasterToPngDataUrl(raster),
-		heightLines: placedLines(placed.heightDots, placed.placement),
-		// The raster's own height rather than the geometry's, though `images.test.ts` pins them to
-		// each other against jimp's resize: if they ever came apart, drawing the dots that exist is
-		// what would make it visible instead of quietly squashing them into what was charged.
-		inkedLines: raster.heightDots / LINE_PITCH_DOTS,
-		widthFraction: raster.widthDots / paperDots,
-		...roomOf(placed.heightDots, placed.placement, paperDots),
-	};
 }
 
 /**
@@ -423,46 +372,6 @@ function roomOf(heightDots: number, placement: Placement, paperDots: number): Bl
  */
 function feedLinesOf(line: ModelLine): number {
 	return line.directives.reduce((sum, directive) => sum + (directive.kind === "FEED" ? directive.lines : 0), 0);
-}
-
-/**
- * Reads a directive as the symbol it prints and the size it was measured at, or null when it
- * prints no symbol.
- *
- * @param directive one of a line's directives
- * @returns what to draw and how big it is, or null
- */
-function measuredSymbol(directive: Directive): (SymbolSize & { spec: SymbolSpec }) | null {
-	switch (directive.kind) {
-		case "QR":
-			return { spec: { kind: "QR", content: directive.content, size: directive.size }, ...size(directive) };
-		case "BARCODE":
-			return { spec: { kind: "BARCODE", content: directive.content, system: directive.system }, ...size(directive) };
-		case "PDF417":
-			return {
-				spec: { kind: "PDF417", content: directive.content, errorLevel: directive.errorLevel },
-				...size(directive),
-			};
-		default:
-			return null;
-	}
-}
-
-interface SymbolSize {
-	heightLines: number;
-	heightDots: number;
-	widthDots: number;
-	placement: Placement;
-}
-
-/** The measured size a symbol directive carries, and the room around it. */
-function size(directive: Extract<Directive, { kind: "QR" | "BARCODE" | "PDF417" }>): SymbolSize {
-	return {
-		heightLines: directive.heightLines,
-		heightDots: directive.heightDots,
-		widthDots: directive.widthDots,
-		placement: directive.placement,
-	};
 }
 
 /** The outcome of sending something to a printer. */

@@ -237,6 +237,25 @@ export function symbolSvg(spec: SymbolSpec): string {
 }
 
 /**
+ * Draws the same symbol as {@link symbolSvg}, as a PNG for a caller that has no SVG renderer.
+ *
+ * Whole modules at a small fixed scale: the caller stretches it to the size the printer draws.
+ *
+ * @param spec what to print
+ * @returns the symbol, as a `data:image/png;base64,…` URI
+ * @throws SymbolEncodeError if bwip-js refuses the content
+ */
+export async function symbolPngDataUrl(spec: SymbolSpec): Promise<string> {
+	// Measured first, because a refusal from the asynchronous call would arrive unconverted.
+	rawSymbol(spec);
+	const png = await bwip.toBuffer({ ...encodeOptions(spec), scale: SYMBOL_PNG_SCALE, backgroundcolor: "FFFFFF" });
+	return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+/** Pixels per module in {@link symbolPngDataUrl}. */
+const SYMBOL_PNG_SCALE = 2;
+
+/**
  * One call to bwip-js: which symbology, with what content, encoded how.
  *
  * The single place a {@link SymbolSpec} becomes something the library understands. Measuring and

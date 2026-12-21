@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { Jimp } from "jimp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAsset } from "@/lib/assets/asset-service";
 import { hashSecret } from "@/lib/auth/secrets";
@@ -220,6 +221,67 @@ describe("compilePreview with a configured font", () => {
 			expect.objectContaining({ code: "unsupported_character", line: 1 }),
 			expect.objectContaining({ code: "unsupported_character", line: 2 }),
 		]);
+	});
+});
+
+/**
+ * The pictures a caller draws its own paper from. Each is checked by what it decodes to, because a
+ * size that is right beside a picture that is blank would pass anything weaker.
+ */
+describe("compilePreview pictures", () => {
+	/** Decodes a picture and counts its ink. */
+	async function decoded(png: string) {
+		const { bitmap } = await Jimp.read(Buffer.from(png.replace("data:image/png;base64,", ""), "base64"));
+		let ink = 0;
+		for (let at = 0; at < bitmap.data.length; at += 4) {
+			ink += bitmap.data[at] < 128 ? 1 : 0;
+		}
+		return { width: bitmap.width, height: bitmap.height, ink };
+	}
+
+	it("draws a chart and a bar as the dots they print", async () => {
+		const chart = "<chart type=bar height=4><series>1,2,3</series></chart>";
+		const result = await compilePreview(deviceId, { data: `CPU\n<bar value=50>\n${chart}` });
+
+		expect(result.errors).toEqual([]);
+		const pictures = result.lines?.flatMap((line) => line.pictures) ?? [];
+		expect(pictures.map((picture) => picture.kind)).toEqual(["RASTER", "RASTER"]);
+		for (const picture of pictures) {
+			const { width, height, ink } = await decoded(picture.png);
+			expect([width, height]).toEqual([picture.widthDots, picture.heightDots]);
+			expect(picture.widthDots).toBe(dotWidth(20));
+			expect(ink).toBeGreaterThan(0);
+		}
+	});
+
+	it("draws a code as a picture too, at the size the printer gives it", async () => {
+		const result = await compilePreview(deviceId, { data: "<qr>https://example.com</qr>" });
+
+		const [picture] = result.lines?.flatMap((line) => line.pictures) ?? [];
+		expect(picture.kind).toBe("SYMBOL");
+		expect(picture.widthDots).toBe(picture.heightDots);
+		expect(result.outputLines).toBe(
+			Math.ceil((picture.feedBefore + picture.heightDots + picture.feedAfter) / LINE_PITCH_DOTS),
+		);
+		const { width, height, ink } = await decoded(picture.png);
+		expect(width).toBe(height);
+		expect(ink).toBeGreaterThan(0);
+	});
+
+	it("draws a stored image at the paper's own width", async () => {
+		await createAsset("logo", readFileSync(path.join(process.cwd(), "test/fixtures/logo.png")));
+		const result = await compilePreview(deviceId, { data: "<image>logo</image>" });
+
+		expect(result.errors).toEqual([]);
+		const [picture] = result.lines?.flatMap((line) => line.pictures) ?? [];
+		expect(picture).toMatchObject({ kind: "IMAGE", widthDots: dotWidth(20) });
+		expect((await decoded(picture.png)).ink).toBeGreaterThan(0);
+	});
+
+	it("leaves a line of text without any", async () => {
+		const result = await compilePreview(deviceId, { data: "Total 5.50" });
+
+		expect(result.lines?.map((line) => line.pictures)).toEqual([[]]);
 	});
 });
 

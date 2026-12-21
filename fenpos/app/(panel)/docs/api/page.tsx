@@ -775,6 +775,14 @@ function verifyFenposSignature(secret, body, header, toleranceSeconds = 300) {
 								<Mono>outputLines</Mono>. Both are zero for a receipt that draws nothing this way. See{" "}
 								<DocLink href="/docs/markup#blocks">Blocks</DocLink> for what puts a line on that path.
 							</P>
+
+							<P>
+								A line that prints a code, an image, a chart or a bar carries it in <Mono>pictures</Mono>, already drawn
+								as a PNG. Stretch it to <Mono>widthDots</Mono> by <Mono>heightDots</Mono>, where a column of text is 12
+								dots wide and a line of it 30 dots tall. <Mono>feedBefore</Mono> and <Mono>feedAfter</Mono> are the
+								blank dots above and below it, and the line&apos;s <Mono>align</Mono> places it between{" "}
+								<Mono>insetLeft</Mono> and <Mono>insetRight</Mono>.
+							</P>
 						</Col>
 
 						<Col>
@@ -796,7 +804,8 @@ function verifyFenposSignature(secret, body, header, toleranceSeconds = 300) {
       "spans": [
         { "text": "Coffee", "bold": false, "underline": 0, "invert": false, "widthMult": 1, "heightMult": 1 },
         { "text": "                          2.50", "bold": false, "underline": 0, "invert": false, "widthMult": 1, "heightMult": 1 }
-      ]
+      ],
+      "pictures": []
     }
   ],
   "errors": [],
